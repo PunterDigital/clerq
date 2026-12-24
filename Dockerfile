@@ -29,7 +29,10 @@ RUN pnpm build:migrator
 # with `docker compose exec app node grant-admin.mjs <email>`.
 RUN pnpm build:grant-admin
 
-FROM base AS runner
+# Starts from the plain Node image, not from base: the app never runs a package
+# manager, so corepack stays in the build stages.
+FROM node:26-alpine AS runner
+WORKDIR /app
 # Set by the release workflow from the pushed git tag (e.g. "1.3.1", no "v"
 # prefix - see .github/workflows/release.yml). Empty for a local/source
 # build, which the update checker treats as "unknown" and never prompts for.
@@ -37,6 +40,14 @@ ARG CLERQ_VERSION=""
 ENV CLERQ_VERSION=$CLERQ_VERSION
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+# Alpine fixes the Node image doesn't have yet. Keep this below CLERQ_VERSION:
+# the new version on each release is what stops the build cache from reusing an
+# old upgrade. npm goes because its bundled packages only add scan findings, so
+# inside the container there is no npm or pnpm: run things with node.
+RUN apk upgrade --no-cache \
+  && rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+    /usr/local/bin/npm /usr/local/bin/npx \
+    /usr/local/bin/yarn /usr/local/bin/yarnpkg
 RUN addgroup --system --gid 1001 nodejs \
   && adduser --system --uid 1001 nextjs
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
