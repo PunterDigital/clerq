@@ -1,9 +1,9 @@
-import { asc, eq } from "drizzle-orm";
-import { getTableName } from "drizzle-orm";
+import { asc, eq, getTableName } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 
 import type { Db } from "@/db";
 import { schema } from "@/db";
+import { invitationColumns } from "@/modules/team/service";
 
 // The "export everything" capability: a single, business-scoped dump of every
 // domain entity in one portable file - the anti-lock-in guarantee. A caller
@@ -323,12 +323,13 @@ export const EXPORT_ENTITIES: ExportEntity[] = [
   },
   {
     // Invitations to join the business, in every state (pending/accepted/
-    // revoked) - the record of who was asked in.
+    // revoked) - the record of who was asked in. Without the token: a pending
+    // one lets anyone who opens the file join the business (#7195).
     key: "invitations",
     table: schema.businessInvitation,
     select: (db, businessId) =>
       db
-        .select()
+        .select(invitationColumns)
         .from(schema.businessInvitation)
         .where(eq(schema.businessInvitation.businessId, businessId))
         .orderBy(asc(schema.businessInvitation.createdAt)),

@@ -78,7 +78,7 @@ encodings match the schema:
 | `members`           | `business_member` + `user`    | Enriched with each member's `email` and `name`.                       |
 | `roles`             | `business_role`               | Custom, business-defined roles.                                       |
 | `memberPermissions` | `business_member_permission`  | Per-member grant/deny overrides.                                      |
-| `invitations`       | `business_invitation`         | Every invitation in any state.                                        |
+| `invitations`       | `business_invitation`         | Every invitation in any state, without its join token.                |
 
 ### Value encodings
 

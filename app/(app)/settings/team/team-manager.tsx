@@ -44,7 +44,8 @@ type Invitation = {
   email: string;
   role: StoredRole;
   businessRoleId: string | null;
-  token: string;
+  // Null when the viewer could not hand out this role: no link to copy.
+  token: string | null;
   expiresAt: Date;
 };
 type Override = {
@@ -312,9 +313,11 @@ function InviteRow({
           expires {formatDate(invitation.expiresAt)}
         </div>
       </div>
-      <Button type="button" variant="outline" size="sm" onClick={copyLink}>
-        {copied ? "Copied!" : "Copy link"}
-      </Button>
+      {invitation.token ? (
+        <Button type="button" variant="outline" size="sm" onClick={copyLink}>
+          {copied ? "Copied!" : "Copy link"}
+        </Button>
+      ) : null}
       <Button
         type="button"
         variant="ghost"

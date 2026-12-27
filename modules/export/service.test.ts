@@ -393,6 +393,16 @@ describe("export completeness - data", () => {
   });
 });
 
+describe("export credentials", () => {
+  it("lists the invitations without their join tokens", async () => {
+    const exp = await exportBusinessData(db, businessA.businessId);
+    const [invitation] = exp.data.invitations as Record<string, unknown>[];
+    expect(invitation).toMatchObject({ email: "invitee-alpha@t.dev", role: "member" });
+    expect(invitation).not.toHaveProperty("token");
+    expect(JSON.stringify(exp)).not.toContain("token-alpha");
+  });
+});
+
 describe("export scoping", () => {
   it("exports only the caller's business, never another business's data", async () => {
     const exp = await exportBusinessData(db, businessA.businessId);

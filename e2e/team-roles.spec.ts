@@ -119,6 +119,29 @@ test("a manager's invite picker only offers roles within their own permissions",
   await expect(page.getByText(inviteEmail)).toBeVisible();
   await expect(page.getByText(/Clients only . expires/)).toBeVisible();
 
+  await expect(page.getByRole("button", { name: "Copy link" })).toHaveCount(1);
+
+  // An invitation the owner made for an admin (#7195): the manager sees it,
+  // but gets no link to join with it, on the page or from the server.
+  const adminToken = `e2e-admin-token-${tag}`;
+  const adminInvitee = `e2e-roles-newadmin-${tag}@clerq.test`;
+  await withDb((db) =>
+    db.query(
+      `insert into business_invitation (business_id, email, role, token, invited_by_user_id, expires_at)
+       values ($1, $2, 'admin', $3, $4, now() + interval '7 days')`,
+      [businessId, adminInvitee, adminToken, ownerId],
+    ),
+  );
+  await page.reload();
+  await expect(page.getByText(adminInvitee)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy link" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(2);
+  expect(await page.content()).not.toContain(adminToken);
+  const list = await page.request.get("/api/trpc/team.list");
+  expect(list.status()).toBe(200);
+  expect(await list.text()).toContain(adminInvitee);
+  expect(await list.text()).not.toContain(adminToken);
+
   // The server refuses what the picker no longer offers.
   const forged = await page.request.post("/api/trpc/team.invite", {
     data: { json: { email: `e2e-roles-forged-${tag}@clerq.test`, role: "admin" } },

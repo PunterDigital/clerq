@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "@/db";
@@ -213,11 +213,18 @@ export async function listMemberOverrides(db: Db, businessId: string) {
     .where(eq(schema.businessMemberPermission.businessId, businessId));
 }
 
-// Pending invitations for the business, newest first. Carries the token so an
-// owner can re-copy the link; only ever returned to owners (router-enforced).
+// Every invitation column but the token. The token is the credential for
+// joining with the invited role, so it never travels with a list by default.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const { token: _token, ...columnsWithoutToken } = getTableColumns(
+  schema.businessInvitation,
+);
+export const invitationColumns = columnsWithoutToken;
+
+// Pending invitations for the business, oldest first, without their tokens.
 export async function listPendingInvitations(db: Db, businessId: string) {
   return db
-    .select()
+    .select(invitationColumns)
     .from(schema.businessInvitation)
     .where(
       and(
@@ -226,6 +233,32 @@ export async function listPendingInvitations(db: Db, businessId: string) {
       ),
     )
     .orderBy(asc(schema.businessInvitation.createdAt));
+}
+
+// The join tokens of these pending invitations, by invitation id, for the
+// "Copy link" button. The caller decides which ids: only invitations whose role
+// the viewer could hand out themselves, or a manager could take an admin's
+// invitation and join with that role (#7195).
+export async function getInvitationTokens(
+  db: Db,
+  businessId: string,
+  invitationIds: string[],
+): Promise<Map<string, string>> {
+  if (invitationIds.length === 0) return new Map();
+  const rows = await db
+    .select({
+      id: schema.businessInvitation.id,
+      token: schema.businessInvitation.token,
+    })
+    .from(schema.businessInvitation)
+    .where(
+      and(
+        eq(schema.businessInvitation.businessId, businessId),
+        eq(schema.businessInvitation.status, "pending"),
+        inArray(schema.businessInvitation.id, invitationIds),
+      ),
+    );
+  return new Map(rows.map((row) => [row.id, row.token]));
 }
 
 type InviteResult =
@@ -287,7 +320,7 @@ export async function revokeInvitation(
         eq(schema.businessInvitation.status, "pending"),
       ),
     )
-    .returning();
+    .returning(invitationColumns);
   return updated ?? null;
 }
 

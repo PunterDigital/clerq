@@ -213,6 +213,14 @@ async function addMember(
   return member;
 }
 
+async function getMember(userId: string) {
+  const [member] = await db
+    .select()
+    .from(schema.businessMember)
+    .where(eq(schema.businessMember.userId, userId));
+  return member;
+}
+
 beforeAll(async () => {
   ({ pglite, db } = await createTestDatabase());
   setTestDb(db);
@@ -786,5 +794,89 @@ describe("role escalation guards (#5582)", () => {
     const asOwner = await callerFor(owner).team.list();
     expect(asOwner.assignableRoles).toContain("owner");
     expect(asOwner.assignableCustomRoleIds).toContain(bigRoleId);
+  });
+
+  // #7195: the link in an invitation joins with its role, so reading a pending
+  // admin invitation was a way around every guard above.
+  describe("invitation links", () => {
+    const emails = {
+      owner: email("link-owner"),
+      admin: email("link-admin"),
+      member: email("link-member"),
+      small: email("link-small"),
+      big: email("link-big"),
+    };
+    type Kind = keyof typeof emails;
+
+    beforeAll(async () => {
+      const roles: Record<Kind, string> = {
+        owner: "owner",
+        admin: "admin",
+        member: "member",
+        small: smallRoleId,
+        big: bigRoleId,
+      };
+      for (const kind of Object.keys(emails) as Kind[]) {
+        await callerFor(owner).team.invite({ email: emails[kind], role: roles[kind] });
+      }
+    });
+
+    // Which of the five invitations came with a token. All five must be listed.
+    async function linksFor(ctx: TRPCContext): Promise<Kind[]> {
+      const { invitations } = await createCaller(ctx).team.list();
+      return (Object.keys(emails) as Kind[]).filter((kind) => {
+        const invitation = invitations.find((i) => i.email === emails[kind]);
+        expect(invitation, `${kind} invitation is listed`).toBeDefined();
+        return Boolean(invitation?.token);
+      });
+    }
+
+    it("gives everyone only the links for roles they could hand out", async () => {
+      expect(await linksFor(ctxFor(owner))).toEqual([
+        "owner",
+        "admin",
+        "member",
+        "small",
+        "big",
+      ]);
+      expect(await linksFor(ctxFor(admin))).toEqual(["admin", "member", "small", "big"]);
+      expect(await linksFor(ctxFor(manager))).toEqual(["member", "small"]);
+      expect(await linksFor(ctxFor(delegate))).toEqual(["small"]);
+    });
+
+    it("gives none to a read-only API key or while viewing as someone", async () => {
+      const { businessId } = await getMember(owner);
+      const key = { id: randomUUID(), businessId };
+      expect(
+        await linksFor({ ...ctxFor(owner), apiKey: { ...key, scope: "read" } }),
+      ).toEqual([]);
+      expect(
+        await linksFor({ ...ctxFor(owner), apiKey: { ...key, scope: "write" } }),
+      ).toHaveLength(5);
+      expect(
+        await linksFor({
+          ...ctxFor(owner),
+          impersonation: {
+            id: randomUUID(),
+            adminUserId: "platform-admin",
+            adminName: "Platform Admin",
+            targetUserId: owner,
+            reason: "support",
+            startedAt: new Date(),
+            expiresAt: new Date(Date.now() + 60_000),
+          },
+        }),
+      ).toEqual([]);
+    });
+
+    it("does not hand the token back when revoking", async () => {
+      const { invitations } = await callerFor(manager).team.list();
+      const invitation = invitations.find((i) => i.email === emails.admin);
+      const revoked = await callerFor(manager).team.revoke({
+        invitationId: invitation!.id,
+      });
+      expect(revoked).toMatchObject({ status: "revoked" });
+      expect(revoked).not.toHaveProperty("token");
+    });
   });
 });

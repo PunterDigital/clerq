@@ -17,6 +17,7 @@ import {
   deleteCustomRole,
   getCustomRole,
   getInvitationPreview,
+  getInvitationTokens,
   inviteInputSchema,
   inviteMember,
   listCustomRoles,
@@ -142,7 +143,7 @@ export const teamRouter = createTRPCRouter({
 
     const members = await listMembers(getDb(), ctx.businessId);
     const customRoles = await listCustomRoles(getDb(), ctx.businessId);
-    const invitations = canInvite
+    const pendingInvitations = canInvite
       ? await listPendingInvitations(getDb(), ctx.businessId)
       : [];
     const overrides = canManageRoles
@@ -157,6 +158,31 @@ export const teamRouter = createTRPCRouter({
           ctx.businessRole === "owner" || holdsAll(ctx.permissions, role.permissions),
       )
       .map((role) => role.id);
+
+    // The link in an invitation joins with its role, so only someone who could
+    // hand out that role gets it (#7195). A read-only API key and a platform
+    // admin viewing as this user may look, never hold a way in.
+    const assignable = assignableRoles(ctx.businessRole, ctx.permissions);
+    const readOnlyViewer = Boolean(ctx.impersonation) || ctx.apiKey?.scope === "read";
+    const tokens = await getInvitationTokens(
+      getDb(),
+      ctx.businessId,
+      readOnlyViewer
+        ? []
+        : pendingInvitations
+            .filter((invitation) =>
+              invitation.role === "custom"
+                ? invitation.businessRoleId !== null &&
+                  assignableCustomRoleIds.includes(invitation.businessRoleId)
+                : assignable.includes(invitation.role),
+            )
+            .map((invitation) => invitation.id),
+    );
+    const invitations = pendingInvitations.map((invitation) => ({
+      ...invitation,
+      token: tokens.get(invitation.id) ?? null,
+    }));
+
     const roleEditableUserIds: string[] = [];
     if (canManageRoles) {
       for (const member of members) {
@@ -177,7 +203,7 @@ export const teamRouter = createTRPCRouter({
       canInvite,
       canRemove: ctx.permissions.has("team.removeMember"),
       canManageRoles,
-      assignableRoles: assignableRoles(ctx.businessRole, ctx.permissions),
+      assignableRoles: assignable,
       assignableCustomRoleIds,
       roleEditableUserIds,
     };
