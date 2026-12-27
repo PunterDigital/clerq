@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { isAllowedRedirectTarget } from "@/lib/oauth-redirect";
 import type { ConsentRequest } from "@/server/mcp/consent-request";
 
 import { Button } from "@/components/ui/button";
@@ -58,6 +59,10 @@ export function ConsentForm({
       }
       const data = (await res.json()) as { redirectURI?: string };
       if (data.redirectURI) {
+        // Last line of defence: never navigate to a javascript: address here.
+        if (!isAllowedRedirectTarget(data.redirectURI)) {
+          throw new Error("This app's return address isn't allowed. Nothing was opened.");
+        }
         window.location.href = data.redirectURI;
         return;
       }

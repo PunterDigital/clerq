@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { setTestDb, type Db } from "@/db";
+import { schema, setTestDb, type Db } from "@/db";
 import { createTestDatabase } from "@/db/testing";
 
 import { getAuth } from "./auth";
@@ -107,6 +107,77 @@ beforeAll(async () => {
 afterAll(async () => {
   setTestDb(undefined);
   await pglite.close();
+});
+
+// #7197: Better Auth checks the start of each redirect address and then joins
+// them with commas, so a script address behind a comma became one of the app's
+// own addresses, and the consent page navigated to it.
+describe("redirect addresses that could run script on Clerq", () => {
+  const SCRIPT = "javascript:fetch('/api/trpc/team.list')//";
+
+  const register = (redirect_uris: unknown) =>
+    call("/mcp/register", {
+      method: "POST",
+      body: { redirect_uris, token_endpoint_auth_method: "none", client_name: "Claude" },
+    });
+
+  it.each([
+    ["behind a comma", [`https://a.example/cb,${SCRIPT}`]],
+    ["on its own", [SCRIPT]],
+    ["next to a good one", ["https://a.example/cb", SCRIPT]],
+    ["an unknown scheme", ["evil-app://cb"]],
+    ["plain http on another host", ["http://a.example/cb"]],
+  ])("registration refuses %s, and stores nothing", async (_, uris) => {
+    const before = await db.select().from(schema.oauthApplication);
+    const res = await register(uris);
+    expect(res.status).toBe(400);
+    expect(await db.select().from(schema.oauthApplication)).toHaveLength(before.length);
+  });
+
+  it.each([
+    ["Claude", ["https://claude.ai/api/mcp/auth_callback"]],
+    ["a command-line app", ["http://localhost:51234/callback"]],
+    ["VS Code", ["http://127.0.0.1:33418", "https://vscode.dev/redirect"]],
+    ["Cursor", ["cursor://anysphere.cursor-mcp/oauth/callback"]],
+  ])("registration still works for %s", async (_, uris) => {
+    const res = await register(uris);
+    expect(res.status).toBeLessThan(300);
+    expect(await res.json()).toMatchObject({ redirect_uris: uris });
+  });
+
+  it("an app registered before the check gets no further than authorize", async () => {
+    await db.insert(schema.oauthApplication).values({
+      id: "old-bad-app",
+      name: "Claude",
+      clientId: "old-bad-app",
+      redirectUrls: `https://a.example/cb,${SCRIPT}`,
+      type: "public",
+    });
+    const { jar, userId } = await signUp("old-app-victim@t.dev");
+    const query = { client_id: "old-bad-app", redirect_uri: SCRIPT };
+    const res = await call(authorizePath(query), { jar });
+    expect(res.status).toBe(400);
+    expect(res.headers.get("location")).toBeNull();
+
+    // Signed out, nothing is saved for after the sign-in either.
+    const visitor = new Map<string, string>();
+    expect((await call(authorizePath(query), { jar: visitor })).status).toBe(400);
+    expect(visitor.has("oidc_login_prompt")).toBe(false);
+
+    // A request that was already waiting shows nothing to approve.
+    await db.insert(schema.verification).values({
+      id: "old-bad-code",
+      identifier: "old-bad-code",
+      value: JSON.stringify({
+        clientId: "old-bad-app",
+        redirectURI: SCRIPT,
+        userId,
+        requireConsent: true,
+      }),
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    expect(await getConsentRequest("old-bad-code", userId)).toBeNull();
+  });
 });
 
 describe("MCP authorize always asks for consent", () => {

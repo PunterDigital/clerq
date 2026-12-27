@@ -1,9 +1,10 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { mcp } from "better-auth/plugins";
 
 import { getDb, schema } from "@/db";
+import { isAllowedRedirectUri } from "@/lib/oauth-redirect";
 
 // Better Auth's MCP authorize endpoint only shows the consent page when the
 // request itself asks for it (prompt=consent). Without it, a signed-in user
@@ -14,8 +15,29 @@ import { getDb, schema } from "@/db";
 // only leaves through /oauth/consent, after the user clicks Authorize. The
 // query is also what the plugin saves for the after-sign-in resume, so a
 // signed-out user lands on the consent page too.
-export const forceMcpConsent = createAuthMiddleware(async (ctx) => {
+//
+// The plugin's own check of a redirect address looks at the start of the text
+// only, and joins the addresses with commas afterwards. "https://a.example/,
+// javascript:..." passed it, and the consent page then ran that script on
+// Clerq's origin (#7197). So addresses are checked here when an app registers,
+// and again on authorize, for apps registered before this check existed.
+export const guardMcpOAuth = createAuthMiddleware(async (ctx) => {
+  if (ctx.path === "/mcp/register") {
+    const uris: unknown = ctx.body?.redirect_uris;
+    if (Array.isArray(uris) && !uris.every(isAllowedRedirectUri)) {
+      throw new APIError("BAD_REQUEST", {
+        error: "invalid_redirect_uri",
+        error_description:
+          "Each redirect_uri must be https, http on localhost, or the scheme of a known desktop app, without commas.",
+      });
+    }
+    return;
+  }
   if (ctx.path !== "/mcp/authorize") return;
+  const uri: unknown = ctx.query?.redirect_uri;
+  if (uri !== undefined && !isAllowedRedirectUri(uri)) {
+    throw new APIError("BAD_REQUEST", { message: "Invalid redirect URI" });
+  }
   return { context: { query: { ...ctx.query, prompt: "consent" } } };
 });
 
@@ -28,7 +50,7 @@ function createAuth() {
     emailAndPassword: {
       enabled: true,
     },
-    hooks: { before: forceMcpConsent },
+    hooks: { before: guardMcpOAuth },
     plugins: [
       // Turns this instance into an OAuth 2.1 authorization server for the
       // MCP integration: discovery, dynamic client registration, the consent
