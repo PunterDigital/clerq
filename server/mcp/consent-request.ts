@@ -1,6 +1,7 @@
 import { and, eq, gt } from "drizzle-orm";
 
 import { getDb, schema } from "@/db";
+import { isAllowedRedirectUri } from "@/lib/oauth-redirect";
 
 // What the consent page shows about a pending MCP authorization (#5579).
 // Everything comes from the database, never from the page's query string:
@@ -46,17 +47,12 @@ export async function getConsentRequest(
     pending.requireConsent !== true ||
     pending.userId !== userId ||
     typeof pending.clientId !== "string" ||
-    typeof pending.redirectURI !== "string"
+    !isAllowedRedirectUri(pending.redirectURI)
   ) {
     return null;
   }
 
-  let redirectHost: string;
-  try {
-    redirectHost = new URL(pending.redirectURI).host || pending.redirectURI;
-  } catch {
-    return null;
-  }
+  const redirectHost = new URL(pending.redirectURI).host || pending.redirectURI;
 
   const [client] = await db
     .select({ name: schema.oauthApplication.name })
