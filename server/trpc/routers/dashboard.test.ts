@@ -189,7 +189,7 @@ describe("dashboard.summary", () => {
     expect(summary.projects).toEqual({ active: 2, openTasks: 3 });
     expect(summary.unbilledSeconds).toBe(5400 + 3600);
     expect(summary.week).toEqual({ seconds: 5400 + 1800, projects: 1 });
-    expect(summary.recentInvoices.map((inv) => inv.number)).toEqual([
+    expect(summary.recentInvoices?.map((inv) => inv.number)).toEqual([
       "INV-7",
       null,
       "INV-5",

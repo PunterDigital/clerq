@@ -26,7 +26,12 @@ function found<T>(row: T | null): T {
 export const tasksRouter = createTRPCRouter({
   list: permissionProcedure("tasks.view")
     .input(z.object({ projectId: z.string().uuid() }))
-    .query(({ ctx, input }) => listTasks(getDb(), ctx.businessId, input.projectId)),
+    // Without the view-all grant the tracked time is the caller's own (#7225).
+    .query(({ ctx, input }) =>
+      listTasks(getDb(), ctx.businessId, input.projectId, {
+        trackedBy: ctx.permissions.has("time.viewAll") ? undefined : ctx.session.user.id,
+      }),
+    ),
 
   get: permissionProcedure("tasks.view")
     .input(z.object({ taskId: z.string().uuid() }))

@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { getDb } from "@/db";
+import { hideProjectPrices } from "@/modules/authz/visibility";
 import {
   createProject,
   getProject,
@@ -36,10 +37,14 @@ export const projectsRouter = createTRPCRouter({
       }),
     ),
 
+  // The client rate and the budget are left out for contractors (#7225).
   get: permissionProcedure("projects.view")
     .input(z.object({ projectId: z.string().uuid() }))
     .query(async ({ ctx, input }) =>
-      found(await getProject(getDb(), ctx.businessId, input.projectId)),
+      hideProjectPrices(
+        found(await getProject(getDb(), ctx.businessId, input.projectId)),
+        ctx.permissions,
+      ),
     ),
 
   create: permissionProcedure("projects.create")

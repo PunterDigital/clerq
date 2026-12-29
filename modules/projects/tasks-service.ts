@@ -53,7 +53,13 @@ async function projectInBusiness(
   return Boolean(row);
 }
 
-export async function listTasks(db: Db, businessId: string, projectId: string) {
+// `trackedBy` limits trackedSeconds to one person's entries; the tasks stay all.
+export async function listTasks(
+  db: Db,
+  businessId: string,
+  projectId: string,
+  opts: { trackedBy?: string } = {},
+) {
   // trackedSeconds sums the task's closed entries (running timers join in
   // once stopped); pg returns the aggregate as a string, hence Number().
   const rows = await db
@@ -67,6 +73,7 @@ export async function listTasks(db: Db, businessId: string, projectId: string) {
       and(
         eq(schema.timeEntry.taskId, schema.task.id),
         isNotNull(schema.timeEntry.endedAt),
+        opts.trackedBy ? eq(schema.timeEntry.userId, opts.trackedBy) : undefined,
       ),
     )
     .where(

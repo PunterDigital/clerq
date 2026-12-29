@@ -130,7 +130,7 @@ export const PERMISSION_META: Record<
   "projects.view": {
     group: "Projects",
     label: "View projects",
-    description: "See projects and their details.",
+    description: "See projects and their tasks. Rates and budgets also need the right to view clients or edit projects.",
   },
   "projects.create": {
     group: "Projects",
@@ -267,7 +267,7 @@ export const PERMISSION_META: Record<
   "dashboard.view": {
     group: "Insights",
     label: "View dashboard",
-    description: "See the business dashboard and its financial summary.",
+    description: "See the dashboard. Invoice totals and client activity also need the right to view invoices and clients.",
   },
   "reports.viewProfit": {
     group: "Reports",
