@@ -87,6 +87,7 @@ export const timeRouter = createTRPCRouter({
       ),
     ),
 
+  // Someone else's entry needs the view-all grant too (#7231), as for delete.
   updateNote: permissionProcedure("time.edit")
     .input(
       z.object({
@@ -97,7 +98,9 @@ export const timeRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) =>
       visibleEntry(
         found(
-          await updateEntryNote(getDb(), ctx.businessId, input.entryId, input.note),
+          await updateEntryNote(getDb(), ctx.businessId, input.entryId, input.note, {
+            ownerId: ctx.permissions.has("time.viewAll") ? undefined : ctx.session.user.id,
+          }),
         ),
         ctx.permissions,
       ),

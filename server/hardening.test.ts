@@ -55,13 +55,14 @@ beforeAll(async () => {
 
   await db
     .insert(schema.user)
-    .values(["olive", "mike", "cora"].map((id) => ({ id, name: id, email: `${id}@t.dev` })));
+    .values(["olive", "mike", "cora", "mia"].map((id) => ({ id, name: id, email: `${id}@t.dev` })));
   const [biz] = await db.insert(schema.business).values({ name: "Biz", currency: "EUR" }).returning();
   bizId = biz.id;
   await db.insert(schema.businessMember).values([
     { businessId: bizId, userId: "olive", role: "owner" },
     { businessId: bizId, userId: "mike", role: "member" },
     { businessId: bizId, userId: "cora", role: "contractor" },
+    { businessId: bizId, userId: "mia", role: "manager" },
   ]);
   // A contractor who may delete time but not see the team's.
   await setMemberPermission(db, bizId, "cora", "time.delete", "grant");
@@ -174,6 +175,151 @@ describe("time.deleteEntry", () => {
       .from(schema.timeEntry)
       .where(eq(schema.timeEntry.id, entry.id));
     expect(still).toBeDefined();
+  });
+});
+
+// #7231: a custom role or a block on one permission must hold on every way to
+// the same effect.
+describe("permissions that guard the same effect elsewhere", () => {
+  const deny = (userId: string, permission: "clients.manageRates" | "invoices.issue") =>
+    setMemberPermission(db, bizId, userId, permission, "deny");
+  const allow = (userId: string, permission: "clients.manageRates" | "invoices.issue") =>
+    setMemberPermission(db, bizId, userId, permission, null);
+
+  it("time.updateNote reaches only your own entries without time.viewAll", async () => {
+    await setMemberPermission(db, bizId, "cora", "time.edit", "grant");
+    const mine = await logEntry("cora");
+    const mikes = await logEntry("mike");
+    await expect(
+      callerFor("cora").time.updateNote({ entryId: mikes.id, note: "changed" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const [untouched] = await db
+      .select({ note: schema.timeEntry.note })
+      .from(schema.timeEntry)
+      .where(eq(schema.timeEntry.id, mikes.id));
+    expect(untouched.note).toBeNull();
+    await expect(
+      callerFor("cora").time.updateNote({ entryId: mine.id, note: "mine" }),
+    ).resolves.toMatchObject({ id: mine.id, note: "mine" });
+    await expect(
+      callerFor("mike").time.updateNote({ entryId: mine.id, note: "tidied" }),
+    ).resolves.toMatchObject({ note: "tidied" });
+  });
+
+  it("a client's rate and budget need clients.manageRates on create, update and import", async () => {
+    const mike = callerFor("mike");
+    const priced = {
+      name: "Priced",
+      contacts: [],
+      defaultRateMinor: 10000,
+      defaultRateCurrency: "EUR",
+      defaultRateUnit: "day" as const,
+      budgetMinor: 500000,
+      budgetCurrency: "EUR",
+    };
+    const client = await callerFor("olive").clients.create(priced);
+    await deny("mike", "clients.manageRates");
+    const update = (data: object) =>
+      mike.clients.update({ clientId: client.id, data: { name: "Priced", contacts: [], ...data } });
+    try {
+      const refused = { code: "FORBIDDEN" };
+      await expect(
+        mike.clients.create({ name: "A", contacts: [], defaultRateMinor: 1, defaultRateCurrency: "EUR" }),
+      ).rejects.toMatchObject(refused);
+      await expect(
+        mike.clients.create({ name: "B", contacts: [], budgetMinor: 1, budgetCurrency: "EUR" }),
+      ).rejects.toMatchObject(refused);
+      await expect(
+        mike.clients.importMany({
+          rows: [
+            { name: "C", contacts: [] },
+            { name: "D", contacts: [], budgetMinor: 1, budgetCurrency: "EUR" },
+          ],
+        }),
+      ).rejects.toMatchObject(refused);
+      for (const change of [
+        { defaultRateMinor: 1 },
+        { defaultRateMinor: null },
+        { ...priced, defaultRateUnit: "hour" },
+        { ...priced, defaultRateCurrency: "USD" },
+        { budgetMinor: 1, budgetCurrency: "EUR" },
+        { budgetMinor: null },
+        { ...priced, budgetCurrency: "USD" },
+      ]) {
+        await expect(update(change), JSON.stringify(change)).rejects.toMatchObject(refused);
+      }
+
+      // Everything else still works, and the stored prices survive it.
+      const kept = {
+        defaultRateMinor: 10000,
+        defaultRateCurrency: "EUR",
+        defaultRateUnit: "day",
+        budgetMinor: 500000,
+        budgetCurrency: "EUR",
+      };
+      await expect(update({ notes: "left out" })).resolves.toMatchObject({
+        notes: "left out",
+        ...kept,
+      });
+      await expect(update({ ...priced, notes: "sent back" })).resolves.toMatchObject({
+        notes: "sent back",
+        ...kept,
+      });
+      await expect(mike.clients.create({ name: "E", contacts: [] })).resolves.toMatchObject({
+        name: "E",
+      });
+      await expect(
+        mike.clients.importMany({ rows: [{ name: "F", contacts: [] }] }),
+      ).resolves.toMatchObject({ created: 1 });
+    } finally {
+      await allow("mike", "clients.manageRates");
+    }
+    // With the permission a left-out rate is cleared, as before.
+    await expect(update({})).resolves.toMatchObject({ defaultRateMinor: null, budgetMinor: null });
+  });
+
+  it("a schedule that issues its own invoices needs invoices.issue", async () => {
+    const olive = callerFor("olive");
+    const mia = callerFor("mia");
+    const [clientRow] = await db
+      .select({ id: schema.client.id })
+      .from(schema.client)
+      .where(eq(schema.client.businessId, bizId));
+    const body = (autoIssue: boolean) => ({
+      clientId: clientRow.id,
+      name: "Retainer",
+      currency: "EUR",
+      taxTreatment: "zero_rated" as const,
+      frequency: "monthly" as const,
+      interval: 1,
+      startDate: new Date("2027-01-01T00:00:00Z"),
+      netTermsDays: 14,
+      autoIssue,
+      lines: [{ description: "Retainer", amountMajor: "100" }],
+    });
+    const automatic = await olive.recurring.create(body(true));
+    await deny("mia", "invoices.issue");
+    const refused = { code: "FORBIDDEN" };
+    await expect(mia.recurring.create(body(true))).rejects.toMatchObject(refused);
+    await expect(
+      mia.recurring.update({ scheduleId: automatic.id, data: body(true) }),
+    ).rejects.toMatchObject(refused);
+    await expect(
+      mia.recurring.generateNow({ scheduleId: automatic.id }),
+    ).rejects.toMatchObject(refused);
+    // Pausing is fine, setting it going again is not.
+    await mia.recurring.setStatus({ scheduleId: automatic.id, status: "paused" });
+    await expect(
+      mia.recurring.setStatus({ scheduleId: automatic.id, status: "active" }),
+    ).rejects.toMatchObject(refused);
+    expect(await olive.recurring.generated({ scheduleId: automatic.id })).toEqual([]);
+
+    // Without automatic issuing it makes a draft, which is allowed.
+    await mia.recurring.update({ scheduleId: automatic.id, data: body(false) });
+    await mia.recurring.setStatus({ scheduleId: automatic.id, status: "active" });
+    await expect(
+      mia.recurring.generateNow({ scheduleId: automatic.id }),
+    ).resolves.toMatchObject({ generated: 1, issued: false });
   });
 });
 

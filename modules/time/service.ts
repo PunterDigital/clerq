@@ -387,12 +387,14 @@ export async function listEntriesBetween(
 }
 
 // Notes on entries ("during this time I did X") - editable after the
-// fact, on timer entries and manual ones alike.
+// fact, on timer entries and manual ones alike. `ownerId` set = only the
+// caller's own entries, and someone else's looks missing (#7231).
 export async function updateEntryNote(
   db: Db,
   businessId: string,
   entryId: string,
   note: string | null,
+  opts: { ownerId?: string } = {},
 ) {
   const [updated] = await db
     .update(schema.timeEntry)
@@ -401,6 +403,7 @@ export async function updateEntryNote(
       and(
         eq(schema.timeEntry.businessId, businessId),
         eq(schema.timeEntry.id, entryId),
+        opts.ownerId ? eq(schema.timeEntry.userId, opts.ownerId) : undefined,
       ),
     )
     .returning();

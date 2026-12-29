@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { listCurrencyOptions } from "@/lib/currencies";
+import { getRequestPermissions } from "@/server/request-scope";
 import { caller } from "@/server/trpc/server";
 
 import { ScheduleForm } from "../schedule-form";
@@ -14,9 +15,10 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function NewRecurringInvoicePage() {
-  const [clients, settings] = await Promise.all([
+  const [clients, settings, permissions] = await Promise.all([
     caller.clients.list(),
     caller.business.settings(),
+    getRequestPermissions(),
   ]);
 
   return (
@@ -38,6 +40,7 @@ export default async function NewRecurringInvoicePage() {
           currencyOptions={listCurrencyOptions()}
           standardRateConfigured={Boolean(settings.standardRatePct)}
           hasVatNumber={Boolean(settings.vatNumber)}
+          canIssue={permissions.has("invoices.issue")}
         />
       )}
     </div>

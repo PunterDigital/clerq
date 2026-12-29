@@ -19,11 +19,11 @@ export default async function TeamPage() {
     overrides,
     customRoles,
     canInvite,
-    canRemove,
     canManageRoles,
     assignableRoles,
     assignableCustomRoleIds,
     roleEditableUserIds,
+    removableUserIds,
   } = await caller.team.list();
 
   return (
@@ -34,11 +34,11 @@ export default async function TeamPage() {
         customRoles={customRoles}
         currentUserId={session?.user.id ?? ""}
         canInvite={canInvite}
-        canRemove={canRemove}
         canManageRoles={canManageRoles}
         assignableRoles={assignableRoles}
         assignableCustomRoleIds={assignableCustomRoleIds}
         roleEditableUserIds={roleEditableUserIds}
+        removableUserIds={removableUserIds}
     />
   );
 }
