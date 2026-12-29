@@ -630,7 +630,8 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_project",
     {
       title: "Get project",
-      description: "Fetch a single project by id.",
+      description:
+        "Fetch a single project by id. The client rate and budget are left out unless you may view clients or edit projects.",
       inputSchema: { projectId: z.string().uuid() },
     },
     ({ projectId }) =>
@@ -717,7 +718,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_tasks",
     {
       title: "List tasks",
-      description: "List tasks for a project, including tracked seconds per task.",
+      description: "List tasks for a project, including tracked seconds per task (only your own time if you can't view everyone's time).",
       inputSchema: { projectId: z.string().uuid() },
     },
     ({ projectId }) =>

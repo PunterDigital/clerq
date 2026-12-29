@@ -220,7 +220,7 @@ export const API_OPERATIONS: ApiOperation[] = [
     tag: "Tasks",
     summary: "List tasks",
     description:
-      "Pass projectId (a project's tasks, oldest first, with trackedSeconds) or search (across the business, newest first, with project and client names).",
+      "Pass projectId (a project's tasks, oldest first, with trackedSeconds: only your own time if you can't view everyone's) or search (across the business, newest first, with project and client names).",
     paged: true,
     query: {
       projectId: { schema: uuid, description: "A project's tasks." },

@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { getDb } from "@/db";
+import { hideInternalCost } from "@/modules/authz/visibility";
 import {
   addNote,
   archiveClient,
@@ -195,19 +196,23 @@ export const clientsRouter = createTRPCRouter({
               : "That person isn't on your team",
         });
       }
-      return result.rate;
+      // The row keeps an internal cost someone else set (#7225).
+      return hideInternalCost(result.rate, ctx.permissions);
     }),
 
   removeMemberRate: permissionProcedure("clients.manageRates")
     .input(clientIdInput.extend({ userId: z.string().min(1) }))
     .mutation(async ({ ctx, input }) =>
-      found(
-        await removeMemberRate(
-          getDb(),
-          ctx.businessId,
-          input.clientId,
-          input.userId,
+      hideInternalCost(
+        found(
+          await removeMemberRate(
+            getDb(),
+            ctx.businessId,
+            input.clientId,
+            input.userId,
+          ),
         ),
+        ctx.permissions,
       ),
     ),
 });

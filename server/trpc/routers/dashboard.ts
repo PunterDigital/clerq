@@ -14,13 +14,20 @@ export const dashboardRouter = createTRPCRouter({
   // statuses are refreshed first; the reads after it are independent, so
   // they run in parallel, and the database does the counting and summing
   // instead of shipping every invoice, project and task id (#5695).
+  // Contractors have a dashboard too, so each part follows the permission of
+  // the page it comes from (#7225): null means "not for you", and unbilled time
+  // is the caller's own without time.viewAll.
   summary: permissionProcedure("dashboard.view").query(async ({ ctx }) => {
     const db = getDb();
     const now = new Date();
     const weekStart = startOfWeek(now);
     const businessId = ctx.businessId;
 
-    await refreshOverdue(db, businessId, now);
+    const canSeeInvoices = ctx.permissions.has("invoices.view");
+    const canSeeClients = ctx.permissions.has("clients.view");
+    const canSeeAllTime = ctx.permissions.has("time.viewAll");
+
+    if (canSeeInvoices) await refreshOverdue(db, businessId, now);
 
     const [
       outstandingRows,
@@ -31,32 +38,34 @@ export const dashboardRouter = createTRPCRouter({
       [unbilled],
       recentActivity,
     ] = await Promise.all([
-      db
-        .select({
-          currency: schema.invoice.currency,
-          // Credit notes (#5042) reduce what the client owes.
-          totalMinor: sql<string>`sum(${schema.invoice.totalMinor} - ${schema.invoice.creditedMinor})`,
-          count: count(),
-          overdue: sql<string>`count(*) filter (where ${schema.invoice.status} = 'overdue')`,
-        })
-        .from(schema.invoice)
-        .where(
-          and(
-            eq(schema.invoice.businessId, businessId),
-            inArray(schema.invoice.status, ["sent", "overdue"]),
-          ),
-        )
-        .groupBy(schema.invoice.currency)
-        // Newest outstanding invoice first, the order the totals had before.
-        .orderBy(sql`max(${schema.invoice.createdAt}) desc`),
-      listInvoices(db, businessId, now, { limit: 5, skipOverdueRefresh: true }),
+      canSeeInvoices
+        ? db
+            .select({
+              currency: schema.invoice.currency,
+              // Credit notes (#5042) reduce what the client owes.
+              totalMinor: sql<string>`sum(${schema.invoice.totalMinor} - ${schema.invoice.creditedMinor})`,
+              count: count(),
+              overdue: sql<string>`count(*) filter (where ${schema.invoice.status} = 'overdue')`,
+            })
+            .from(schema.invoice)
+            .where(
+              and(
+                eq(schema.invoice.businessId, businessId),
+                inArray(schema.invoice.status, ["sent", "overdue"]),
+              ),
+            )
+            .groupBy(schema.invoice.currency)
+            // Newest outstanding invoice first, the order the totals had before.
+            .orderBy(sql`max(${schema.invoice.createdAt}) desc`)
+        : null,
+      canSeeInvoices
+        ? listInvoices(db, businessId, now, { limit: 5, skipOverdueRefresh: true })
+        : null,
       listEntriesBetween(db, businessId, ctx.session.user.id, weekStart, addDays(weekStart, 7)),
       db
         .select({ value: count() })
         .from(schema.project)
-        .where(
-          and(eq(schema.project.businessId, businessId), eq(schema.project.status, "active")),
-        ),
+        .where(and(eq(schema.project.businessId, businessId), eq(schema.project.status, "active"))),
       db
         .select({ value: count() })
         .from(schema.task)
@@ -70,9 +79,10 @@ export const dashboardRouter = createTRPCRouter({
             eq(schema.timeEntry.billable, true),
             isNotNull(schema.timeEntry.endedAt),
             isNull(schema.timeEntry.invoiceLineId),
+            canSeeAllTime ? undefined : eq(schema.timeEntry.userId, ctx.session.user.id),
           ),
         ),
-      listRecentActivity(db, businessId, 6),
+      canSeeClients ? listRecentActivity(db, businessId, 6) : null,
     ]);
 
     const weekSeconds = weekEntries.reduce(
@@ -82,7 +92,7 @@ export const dashboardRouter = createTRPCRouter({
     const weekProjects = new Set(weekEntries.map((entry) => entry.projectId)).size;
 
     return {
-      outstanding: {
+      outstanding: outstandingRows && {
         totals: outstandingRows.map((row) => ({
           currency: row.currency,
           totalMinor: Number(row.totalMinor),

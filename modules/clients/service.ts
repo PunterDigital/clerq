@@ -292,7 +292,8 @@ export async function listActivity(
     .orderBy(desc(schema.activity.seq));
 }
 
-// Cross-client recent activity for the dashboard, newest first.
+// Cross-client recent activity for the dashboard, newest first. Without the
+// payload: that holds the full text of notes and void reasons (#7225).
 export async function listRecentActivity(
   db: Db,
   businessId: string,
@@ -302,7 +303,6 @@ export async function listRecentActivity(
     .select({
       id: schema.activity.id,
       type: schema.activity.type,
-      payload: schema.activity.payload,
       at: schema.activity.at,
       clientId: schema.activity.clientId,
       clientName: schema.client.name,

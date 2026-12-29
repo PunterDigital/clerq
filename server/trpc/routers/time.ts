@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { getDb } from "@/db";
+import { visibleEntry } from "@/modules/authz/visibility";
 import {
   deleteEntry,
   getRunningTimer,
@@ -13,7 +14,6 @@ import {
   stopTimer,
   updateEntryNote,
 } from "@/modules/time/service";
-import { hideInternalCost, hideInternalCostOrNull } from "@/modules/time/visibility";
 
 import { createTRPCRouter, permissionProcedure, requirePermission } from "../init";
 
@@ -32,7 +32,7 @@ export const timeRouter = createTRPCRouter({
   start: permissionProcedure("time.log")
     .input(z.object({ taskId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) =>
-      hideInternalCost(
+      visibleEntry(
         found(
           await startTimer(getDb(), ctx.businessId, ctx.session.user.id, input.taskId),
         ),
@@ -42,12 +42,10 @@ export const timeRouter = createTRPCRouter({
 
   // Stopping when nothing runs is a no-op, not an error - the timer may
   // have been stopped from another tab.
-  stop: permissionProcedure("time.log").mutation(async ({ ctx }) =>
-    hideInternalCostOrNull(
-      await stopTimer(getDb(), ctx.businessId, ctx.session.user.id),
-      ctx.permissions,
-    ),
-  ),
+  stop: permissionProcedure("time.log").mutation(async ({ ctx }) => {
+    const entry = await stopTimer(getDb(), ctx.businessId, ctx.session.user.id);
+    return entry ? visibleEntry(entry, ctx.permissions) : null;
+  }),
 
   // A manual rate override bills the client at a figure the caller picks,
   // so it needs the rates permission (#5584); without one the usual
@@ -58,7 +56,7 @@ export const timeRouter = createTRPCRouter({
       if (input.rateMinor != null) {
         requirePermission(ctx.permissions, "clients.manageRates");
       }
-      return hideInternalCost(
+      return visibleEntry(
         found(
           await logManualEntry(getDb(), ctx.businessId, ctx.session.user.id, input),
         ),
@@ -72,7 +70,7 @@ export const timeRouter = createTRPCRouter({
     .input(z.object({ taskId: z.string().uuid() }))
     .query(async ({ ctx, input }) =>
       (await listEntriesForTask(getDb(), ctx.businessId, input.taskId)).map(
-        (entry) => hideInternalCost(entry, ctx.permissions),
+        (entry) => visibleEntry(entry, ctx.permissions),
       ),
     ),
 
@@ -97,7 +95,7 @@ export const timeRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) =>
-      hideInternalCost(
+      visibleEntry(
         found(
           await updateEntryNote(getDb(), ctx.businessId, input.entryId, input.note),
         ),
@@ -120,6 +118,6 @@ export const timeRouter = createTRPCRouter({
             "This time is billed on an invoice. Remove it from the invoice first, then delete it.",
         });
       }
-      return hideInternalCost(found(result), ctx.permissions);
+      return visibleEntry(found(result), ctx.permissions);
     }),
 });

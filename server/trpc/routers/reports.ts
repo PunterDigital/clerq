@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { getDb } from "@/db";
+import { canSeeClientPrices } from "@/modules/authz/visibility";
 import {
   clientBudgetStatus,
   memberBudgetStatuses,
@@ -9,11 +10,11 @@ import {
 import { profitSummary } from "@/modules/reports/profit";
 import { profitTotalSummary } from "@/modules/reports/profit-total";
 
-import { createTRPCRouter, permissionProcedure } from "../init";
+import { createTRPCRouter, permissionProcedure, requirePermission } from "../init";
 
 // Profit is margin-sensitive (it exposes internal costs), so it sits behind
-// reports.viewProfit. Budget burn-down is just tracked value vs a target -
-// not sensitive - so it reuses the view permissions of the thing it measures.
+// reports.viewProfit. Budget burn-down shows what the client pays, so it needs
+// the same rights as the client rates themselves (#7225).
 export const reportsRouter = createTRPCRouter({
   profit: permissionProcedure("reports.viewProfit")
     .input(
@@ -58,7 +59,10 @@ export const reportsRouter = createTRPCRouter({
 
   projectBudget: permissionProcedure("projects.view")
     .input(z.object({ projectId: z.string().uuid() }))
-    .query(({ ctx, input }) =>
-      projectBudgetStatus(getDb(), ctx.businessId, input.projectId),
-    ),
+    .query(({ ctx, input }) => {
+      if (!canSeeClientPrices(ctx.permissions)) {
+        requirePermission(ctx.permissions, "clients.view");
+      }
+      return projectBudgetStatus(getDb(), ctx.businessId, input.projectId);
+    }),
 });
