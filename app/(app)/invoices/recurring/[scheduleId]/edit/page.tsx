@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { listCurrencyOptions } from "@/lib/currencies";
 import { minorToMajor } from "@/modules/billing/currency";
+import { getRequestPermissions } from "@/server/request-scope";
 import { caller } from "@/server/trpc/server";
 
 import { ScheduleForm } from "../../schedule-form";
@@ -23,10 +24,11 @@ export default async function EditRecurringInvoicePage({
 }) {
   const { scheduleId } = await params;
 
-  const [schedule, clients, settings] = await Promise.all([
+  const [schedule, clients, settings, permissions] = await Promise.all([
     caller.recurring.get({ scheduleId }).catch(() => null),
     caller.clients.list(),
     caller.business.settings(),
+    getRequestPermissions(),
   ]);
   if (!schedule) {
     notFound();
@@ -41,6 +43,7 @@ export default async function EditRecurringInvoicePage({
         currencyOptions={listCurrencyOptions()}
         standardRateConfigured={Boolean(settings.standardRatePct)}
         hasVatNumber={Boolean(settings.vatNumber)}
+        canIssue={permissions.has("invoices.issue")}
         initial={{
           id: schedule.id,
           name: schedule.name,

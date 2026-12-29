@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { listCountryOptions } from "@/lib/countries";
+import { getRequestPermissions } from "@/server/request-scope";
 import { caller } from "@/server/trpc/server";
 
 import { ClientForm, type ClientFormValues } from "../../client-form";
@@ -21,6 +22,7 @@ export default async function EditClientPage({
   const { clientId } = await params;
   let initial: ClientFormValues;
   const business = await caller.business.current();
+  const permissions = await getRequestPermissions();
   try {
     const client = await caller.clients.get({ clientId });
     initial = {
@@ -54,6 +56,7 @@ export default async function EditClientPage({
         initial={initial}
         countryOptions={listCountryOptions()}
         einvoicingEnabled={business?.einvoicingEnabled ?? false}
+        canManageRates={permissions.has("clients.manageRates")}
       />
     </div>
   );

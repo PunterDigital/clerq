@@ -414,18 +414,20 @@ describe("role & permission management guards", () => {
     );
   });
 
-  it("can always deny (de-escalate), even what the actor lacks", async () => {
-    const res = await callerFor(delegate).team.setPermission({
-      userId: member,
-      permission: "settings.edit",
-      effect: "deny",
-    });
-    expect(res).toEqual({ ok: true });
-    await callerFor(delegate).team.setPermission({
-      userId: member,
-      permission: "settings.edit",
-      effect: null,
-    });
+  it("can deny what the actor lacks, but only someone who holds it lifts the block", async () => {
+    const change = (userId: string, effect: "deny" | null) =>
+      callerFor(userId).team.setPermission({
+        userId: member,
+        permission: "settings.edit",
+        effect,
+      });
+    expect(await change(delegate, "deny")).toEqual({ ok: true });
+    // Also when the member's role doesn't include it: the block would be gone
+    // the day their role does (#7231).
+    await expectDenied("delegate-lift-block", () => change(delegate, null));
+    expect(await change(owner, null)).toEqual({ ok: true });
+    // Nothing to lift: "inherit" stays harmless.
+    expect(await change(delegate, null)).toEqual({ ok: true });
   });
 
   it("an owner's permissions cannot be overridden", async () => {
@@ -794,6 +796,96 @@ describe("role escalation guards (#5582)", () => {
     const asOwner = await callerFor(owner).team.list();
     expect(asOwner.assignableRoles).toContain("owner");
     expect(asOwner.assignableCustomRoleIds).toContain(bigRoleId);
+  });
+
+  // #7231: the same rank rule for removing someone, for their permissions and
+  // for the roles themselves.
+  describe("acting on someone with a higher role", () => {
+    const hasPermission = async (userId: string, permission: Permission) =>
+      (await callerFor(userId).team.list()).permissions.includes(permission);
+
+    it("refuses a manager removing an admin", async () => {
+      await expectDenied("manager-remove-admin", () =>
+        callerFor(manager).team.removeMember({ userId: adminTarget }),
+      );
+      expect(await getMember(adminTarget)).toBeTruthy();
+    });
+
+    it("lists only the people the actor may remove", async () => {
+      const asManager = await callerFor(manager).team.list();
+      expect(asManager.removableUserIds).toContain(member);
+      for (const userId of [owner, admin, adminTarget, manager]) {
+        expect(asManager.removableUserIds).not.toContain(userId);
+      }
+      expect((await callerFor(delegate).team.list()).removableUserIds).toEqual([]);
+      expect((await callerFor(owner).team.list()).removableUserIds).toContain(admin);
+    });
+
+    it("still lets a manager remove a member, and an admin another admin", async () => {
+      const biz = (await getMember(owner)).businessId;
+      await addMember(biz, "esc-leaver", "member", "esc-leaver@t.dev");
+      await addMember(biz, "esc-admin-leaver", "admin", "esc-admin-leaver@t.dev");
+      await expect(
+        callerFor(manager).team.removeMember({ userId: "esc-leaver" }),
+      ).resolves.toEqual({ ok: true });
+      await expect(
+        callerFor(admin).team.removeMember({ userId: "esc-admin-leaver" }),
+      ).resolves.toEqual({ ok: true });
+    });
+
+    it("refuses a role manager taking permissions from an admin", async () => {
+      await expectDenied("delegate-deny-admin", () =>
+        callerFor(delegate).team.setPermission({
+          userId: adminTarget,
+          permission: "clients.view",
+          effect: "deny",
+        }),
+      );
+      expect(await hasPermission(adminTarget, "clients.view")).toBe(true);
+    });
+
+    it("two admins can't lift each other's block, the owner can", async () => {
+      const setExport = (actor: string, userId: string, effect: "deny" | "grant" | null) =>
+        callerFor(actor).team.setPermission({ userId, permission: "data.export", effect });
+      await setExport(owner, admin, "deny");
+      await setExport(owner, adminTarget, "deny");
+      await expectDenied("admin-lift-block", () => setExport(admin, adminTarget, null));
+      await expectDenied("admin-grant-over-block", () => setExport(admin, adminTarget, "grant"));
+      expect(await hasPermission(adminTarget, "data.export")).toBe(false);
+      await setExport(owner, admin, null);
+      // Now this admin holds it again, and may hand it back.
+      await setExport(admin, adminTarget, null);
+      expect(await hasPermission(adminTarget, "data.export")).toBe(true);
+    });
+
+    it("refuses emptying or deleting a role with permissions the actor lacks", async () => {
+      await expectDenied("delegate-empty-role", () =>
+        callerFor(delegate).team.updateRole({
+          roleId: bigRoleId,
+          name: "Keys and profit",
+          permissions: [],
+        }),
+      );
+      await expectDenied("delegate-delete-role", () =>
+        callerFor(delegate).team.deleteRole({ roleId: bigRoleId }),
+      );
+      const roles = (await callerFor(owner).team.list()).customRoles;
+      expect(roles.find((r) => r.id === bigRoleId)?.permissions).toHaveLength(3);
+      await expect(
+        callerFor(delegate).team.updateRole({
+          roleId: smallRoleId,
+          name: "Clients only",
+          permissions: ["clients.view"],
+        }),
+      ).resolves.toEqual({ ok: true });
+      await expect(
+        callerFor(delegate).team.updateRole({
+          roleId: randomUUID(),
+          name: "Nothing",
+          permissions: [],
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
   });
 
   // #7195: the link in an invitation joins with its role, so reading a pending

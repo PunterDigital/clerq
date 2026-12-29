@@ -87,16 +87,42 @@ async function resolveAssignableRole(
   return { role: "custom", businessRoleId: custom.id };
 }
 
-// Whether the actor may change this member's role at all. Only an owner may
-// change an owner's role, and a non-owner may only change the role of someone
-// whose current permissions they all hold: a custom role with
-// team.manageRoles can't demote an admin, for example (#5582).
-async function canChangeRoleOf(actor: Actor, userId: string): Promise<boolean> {
+// Whether the actor may act on this member at all: change their role or their
+// permissions, or remove them. Only an owner may act on an owner, and a
+// non-owner only on someone whose current permissions they all hold: a custom
+// role with team.manageRoles can't demote an admin (#5582), and a manager
+// can't remove one (#7231).
+async function canActOn(actor: Actor, userId: string): Promise<boolean> {
   if (actor.businessRole === "owner") return true;
   const target = await getMembershipIn(userId, actor.businessId);
   if (!target) return true; // Not on the team: the caller answers NOT_FOUND.
   if (target.role === "owner") return false;
   return holdsAll(actor.permissions, target.permissions);
+}
+
+async function requireCanActOn(actor: Actor, userId: string): Promise<void> {
+  if (!(await canActOn(actor, userId))) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "You can't change or remove this person - they have permissions you don't have yourself",
+    });
+  }
+}
+
+// Editing or deleting a custom role acts on everyone who has it or will get
+// it, so a non-owner must hold everything the role includes now (#7231).
+async function requireCanEditRole(actor: Actor, roleId: string): Promise<void> {
+  const current = await getCustomRole(getDb(), actor.businessId, roleId);
+  if (!current) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "No such role" });
+  }
+  if (actor.businessRole !== "owner" && !holdsAll(actor.permissions, current.permissions)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "You can't change this role - it has permissions you don't have yourself",
+    });
+  }
 }
 
 // Validate a custom role's permission list: every entry must be a real
@@ -140,6 +166,7 @@ export const teamRouter = createTRPCRouter({
   list: permissionProcedure("team.view").query(async ({ ctx }) => {
     const canInvite = ctx.permissions.has("team.invite");
     const canManageRoles = ctx.permissions.has("team.manageRoles");
+    const canRemove = ctx.permissions.has("team.removeMember");
 
     const members = await listMembers(getDb(), ctx.businessId);
     const customRoles = await listCustomRoles(getDb(), ctx.businessId);
@@ -183,12 +210,12 @@ export const teamRouter = createTRPCRouter({
       token: tokens.get(invitation.id) ?? null,
     }));
 
-    const roleEditableUserIds: string[] = [];
-    if (canManageRoles) {
+    const actionableUserIds: string[] = [];
+    if (canManageRoles || canRemove) {
       for (const member of members) {
         if (member.userId === ctx.session.user.id) continue;
-        if (await canChangeRoleOf(actor, member.userId)) {
-          roleEditableUserIds.push(member.userId);
+        if (await canActOn(actor, member.userId)) {
+          actionableUserIds.push(member.userId);
         }
       }
     }
@@ -201,11 +228,11 @@ export const teamRouter = createTRPCRouter({
       role: ctx.businessRole,
       permissions: [...ctx.permissions],
       canInvite,
-      canRemove: ctx.permissions.has("team.removeMember"),
       canManageRoles,
       assignableRoles: assignable,
       assignableCustomRoleIds,
-      roleEditableUserIds,
+      roleEditableUserIds: canManageRoles ? actionableUserIds : [],
+      removableUserIds: canRemove ? actionableUserIds : [],
     };
   }),
 
@@ -256,6 +283,7 @@ export const teamRouter = createTRPCRouter({
           message: "Only an owner can remove another owner",
         });
       }
+      await requireCanActOn(ctx, input.userId);
       const result = await removeMember(getDb(), ctx.businessId, input.userId);
       if (!result.ok) {
         throw new TRPCError({
@@ -288,13 +316,7 @@ export const teamRouter = createTRPCRouter({
           message: "Only an owner can change an owner's role",
         });
       }
-      if (!(await canChangeRoleOf(ctx, input.userId))) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "You can't change this person's role - they have permissions you don't have yourself",
-        });
-      }
+      await requireCanActOn(ctx, input.userId);
 
       const resolved = await resolveAssignableRole(ctx, input.role);
 
@@ -362,6 +384,25 @@ export const teamRouter = createTRPCRouter({
           message: "You can't grant a permission you don't have yourself",
         });
       }
+      await requireCanActOn(ctx, input.userId);
+      // Clearing a block can hand the permission back, now or with a later
+      // role, so it follows the same rule as granting it (#7231). That holds
+      // too when the current role doesn't include the permission.
+      if (input.effect === null && !ctx.permissions.has(input.permission)) {
+        const overrides = await listMemberOverrides(getDb(), ctx.businessId);
+        const blocked = overrides.some(
+          (o) =>
+            o.businessMemberId === target.businessMemberId &&
+            o.permission === input.permission &&
+            o.effect === "deny",
+        );
+        if (blocked) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "You can't lift a block on a permission you don't have yourself",
+          });
+        }
+      }
       const result = await setMemberPermission(
         getDb(),
         ctx.businessId,
@@ -409,6 +450,7 @@ export const teamRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      await requireCanEditRole(ctx, input.roleId);
       const permissions = sanitizeRolePermissions(ctx.permissions, input.permissions);
       const result = await updateCustomRole(
         getDb(),
@@ -432,6 +474,7 @@ export const teamRouter = createTRPCRouter({
   deleteRole: permissionProcedure("team.manageRoles")
     .input(z.object({ roleId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
+      await requireCanEditRole(ctx, input.roleId);
       const result = await deleteCustomRole(getDb(), ctx.businessId, input.roleId);
       if (!result.ok) {
         throw new TRPCError({

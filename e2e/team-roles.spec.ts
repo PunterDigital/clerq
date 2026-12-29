@@ -86,6 +86,9 @@ test.afterAll(async () => {
       await db.query(`delete from user_active_business where user_id = $1`, [demoUserId]);
     }
     await db.query(`delete from business_invitation where business_id = $1`, [businessId]);
+    await db.query(`delete from business_member_permission where business_id = $1`, [businessId]);
+    await db.query(`delete from activity where business_id = $1`, [businessId]);
+    await db.query(`delete from client where business_id = $1`, [businessId]);
     await db.query(`delete from business_member where business_id = $1`, [businessId]);
     await db.query(`delete from business_role where business_id = $1`, [businessId]);
     await db.query(`delete from business where id = $1`, [businessId]);
@@ -142,6 +145,15 @@ test("a manager's invite picker only offers roles within their own permissions",
   expect(await list.text()).toContain(adminInvitee);
   expect(await list.text()).not.toContain(adminToken);
 
+  // Nor may a manager remove someone above them (#7231): no button, and the
+  // server refuses the call.
+  await expect(page.getByRole("button", { name: "Remove", exact: true })).toHaveCount(0);
+  const removal = await page.request.post("/api/trpc/team.removeMember", {
+    data: { json: { userId: adminId } },
+  });
+  expect(removal.status()).toBe(403);
+  expect(await removal.text()).toContain("permissions you don't have yourself");
+
   // The server refuses what the picker no longer offers.
   const forged = await page.request.post("/api/trpc/team.invite", {
     data: { json: { email: `e2e-roles-forged-${tag}@clerq.test`, role: "admin" } },
@@ -150,4 +162,33 @@ test("a manager's invite picker only offers roles within their own permissions",
   expect(await forged.text()).toContain("permissions you don't have yourself");
 
   expect(errors).toEqual([]);
+});
+
+// #7231: a block on one permission also holds in the forms that reach the
+// same effect another way.
+test("forms leave out what a blocked permission guards", async ({ page }) => {
+  await page.goto("/clients/new");
+  await expect(page.getByLabel("Overall budget (optional)")).toBeVisible();
+
+  await withDb((db) =>
+    db.query(
+      `insert into business_member_permission (business_id, business_member_id, permission, effect)
+       select business_id, id, p, 'deny' from business_member,
+         unnest(array['clients.manageRates', 'invoices.issue']) as p
+       where business_id = $1 and user_id = $2`,
+      [businessId, demoUserId],
+    ),
+  );
+
+  await page.reload();
+  await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Overall budget (optional)")).toHaveCount(0);
+  await expect(page.getByLabel(/^Default .* rate$/)).toHaveCount(0);
+  await page.getByLabel("Name", { exact: true }).fill("Unpriced client");
+  await page.getByRole("button", { name: "Add client" }).click();
+  await expect(page.getByRole("heading", { name: "Unpriced client" })).toBeVisible();
+
+  await page.goto("/invoices/recurring/new");
+  await expect(page.getByLabel(/Issue automatically when generated/)).toBeDisabled();
+  await expect(page.getByText("Your role can't issue invoices")).toBeVisible();
 });

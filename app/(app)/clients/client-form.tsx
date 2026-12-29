@@ -52,6 +52,7 @@ export function ClientForm({
   initial,
   countryOptions,
   einvoicingEnabled = false,
+  canManageRates,
 }: {
   clientId?: string;
   initial?: ClientFormValues;
@@ -59,6 +60,9 @@ export function ClientForm({
   // Settings -> E-invoicing (#5065). While off, the structured address box
   // is hidden and left out of the save (= kept as it is).
   einvoicingEnabled?: boolean;
+  // Without clients.manageRates the rate and budget are hidden and left out
+  // of the save (= kept as they are).
+  canManageRates: boolean;
 }) {
   const router = useRouter();
   const trpc = useTRPC();
@@ -184,11 +188,15 @@ export function ClientForm({
         : undefined,
       peppolId:
         einvoicingEnabled && "value" in peppolId ? peppolId.value : undefined,
-      defaultRateMinor,
-      defaultRateCurrency,
-      defaultRateUnit: rateUnit,
-      budgetMinor,
-      budgetCurrency: budgetCurrencyCode,
+      ...(canManageRates
+        ? {
+            defaultRateMinor,
+            defaultRateCurrency,
+            defaultRateUnit: rateUnit,
+            budgetMinor,
+            budgetCurrency: budgetCurrencyCode,
+          }
+        : {}),
       contacts: contacts
         .filter((c) => c.name.trim().length > 0)
         .map((c) => ({
@@ -346,42 +354,46 @@ export function ClientForm({
             </div>
           </div>
 
-          <RateFields
-            rate={rate}
-            currency={rateCurrency}
-            unit={rateUnit}
-            onRateChange={setRate}
-            onCurrencyChange={setRateCurrency}
-            onUnitChange={setRateUnit}
-          />
-          <p className="-mt-2 text-xs text-muted-foreground">
-            Used when you work this client solo. Add per-member rates from the
-            client page after saving.
-          </p>
+          {canManageRates ? (
+            <>
+              <RateFields
+                rate={rate}
+                currency={rateCurrency}
+                unit={rateUnit}
+                onRateChange={setRate}
+                onCurrencyChange={setRateCurrency}
+                onUnitChange={setRateUnit}
+              />
+              <p className="-mt-2 text-xs text-muted-foreground">
+                Used when you work this client solo. Add per-member rates from the
+                client page after saving.
+              </p>
 
-          <div className="flex gap-4">
-            <div className="flex flex-1 flex-col gap-2">
-              <Label htmlFor="budget">Overall budget (optional)</Label>
-              <Input
-                id="budget"
-                inputMode="decimal"
-                placeholder="20000"
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-              />
-            </div>
-            <div className="flex w-28 flex-col gap-2">
-              <Label htmlFor="budgetCurrency">Currency</Label>
-              <Input
-                id="budgetCurrency"
-                maxLength={3}
-                placeholder="EUR"
-                className="uppercase"
-                value={budgetCurrency}
-                onChange={(e) => setBudgetCurrency(e.target.value)}
-              />
-            </div>
-          </div>
+              <div className="flex gap-4">
+                <div className="flex flex-1 flex-col gap-2">
+                  <Label htmlFor="budget">Overall budget (optional)</Label>
+                  <Input
+                    id="budget"
+                    inputMode="decimal"
+                    placeholder="20000"
+                    value={budget}
+                    onChange={(e) => setBudget(e.target.value)}
+                  />
+                </div>
+                <div className="flex w-28 flex-col gap-2">
+                  <Label htmlFor="budgetCurrency">Currency</Label>
+                  <Input
+                    id="budgetCurrency"
+                    maxLength={3}
+                    placeholder="EUR"
+                    className="uppercase"
+                    value={budgetCurrency}
+                    onChange={(e) => setBudgetCurrency(e.target.value)}
+                  />
+                </div>
+              </div>
+            </>
+          ) : null}
           {rateError ? (
             <p role="alert" className="text-sm text-destructive">
               {rateError}

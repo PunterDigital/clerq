@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 
 import { getDb, schema } from "@/db";
+import type { Permission } from "@/modules/authz";
 import { majorToMinor } from "@/modules/billing/currency";
 import {
   createSchedule,
@@ -16,7 +17,7 @@ import {
   type ScheduleInput,
 } from "@/modules/billing/recurring";
 
-import { createTRPCRouter, permissionProcedure } from "../init";
+import { createTRPCRouter, permissionProcedure, requirePermission } from "../init";
 
 function found<T>(row: T | null): T {
   if (!row) {
@@ -116,6 +117,17 @@ async function toScheduleInput(
   };
 }
 
+// A schedule that issues its own invoices does what `invoices.issue` guards,
+// so setting one up, changing it or setting it going needs that permission
+// too (#7231). Turning auto-issue off, pausing and ending don't.
+async function requireIssueIfAutoIssued(
+  ctx: { businessId: string; permissions: ReadonlySet<Permission> },
+  scheduleId: string,
+) {
+  const schedule = found(await getSchedule(getDb(), ctx.businessId, scheduleId));
+  if (schedule.autoIssue) requirePermission(ctx.permissions, "invoices.issue");
+}
+
 export const recurringRouter = createTRPCRouter({
   list: permissionProcedure("invoices.view").query(({ ctx }) =>
     listSchedules(getDb(), ctx.businessId),
@@ -136,28 +148,30 @@ export const recurringRouter = createTRPCRouter({
 
   create: permissionProcedure("invoices.manageRecurring")
     .input(recurringBodySchema)
-    .mutation(async ({ ctx, input }) =>
-      found(
+    .mutation(async ({ ctx, input }) => {
+      if (input.autoIssue) requirePermission(ctx.permissions, "invoices.issue");
+      return found(
         await createSchedule(
           getDb(),
           ctx.businessId,
           await toScheduleInput(ctx.businessId, input),
         ),
-      ),
-    ),
+      );
+    }),
 
   update: permissionProcedure("invoices.manageRecurring")
     .input(z.object({ scheduleId: z.string().uuid(), data: recurringBodySchema }))
-    .mutation(async ({ ctx, input }) =>
-      found(
+    .mutation(async ({ ctx, input }) => {
+      if (input.data.autoIssue) requirePermission(ctx.permissions, "invoices.issue");
+      return found(
         await updateSchedule(
           getDb(),
           ctx.businessId,
           input.scheduleId,
           await toScheduleInput(ctx.businessId, input.data),
         ),
-      ),
-    ),
+      );
+    }),
 
   setStatus: permissionProcedure("invoices.manageRecurring")
     .input(
@@ -166,24 +180,28 @@ export const recurringRouter = createTRPCRouter({
         status: z.enum(["active", "paused", "ended"]),
       }),
     )
-    .mutation(async ({ ctx, input }) =>
-      found(
+    .mutation(async ({ ctx, input }) => {
+      if (input.status === "active") {
+        await requireIssueIfAutoIssued(ctx, input.scheduleId);
+      }
+      return found(
         await setScheduleStatus(
           getDb(),
           ctx.businessId,
           input.scheduleId,
           input.status,
         ),
-      ),
-    ),
+      );
+    }),
 
   // Generates the next scheduled invoice immediately, without waiting for the
   // sweep. Returns how many were created and whether auto-issue hit a snag.
   generateNow: permissionProcedure("invoices.manageRecurring")
     .input(z.object({ scheduleId: z.string().uuid() }))
-    .mutation(async ({ ctx, input }) =>
-      found(await generateNow(getDb(), ctx.businessId, input.scheduleId)),
-    ),
+    .mutation(async ({ ctx, input }) => {
+      await requireIssueIfAutoIssued(ctx, input.scheduleId);
+      return found(await generateNow(getDb(), ctx.businessId, input.scheduleId));
+    }),
 
   delete: permissionProcedure("invoices.manageRecurring")
     .input(z.object({ scheduleId: z.string().uuid() }))

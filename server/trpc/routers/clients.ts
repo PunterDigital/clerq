@@ -6,6 +6,7 @@ import { hideInternalCost } from "@/modules/authz/visibility";
 import {
   addNote,
   archiveClient,
+  changesPricing,
   clientInputSchema,
   createClient,
   getClient,
@@ -16,11 +17,12 @@ import {
   memberRateInputSchema,
   removeMemberRate,
   setMemberRate,
+  setsPricing,
   unarchiveClient,
   updateClient,
 } from "@/modules/clients/service";
 
-import { createTRPCRouter, permissionProcedure } from "../init";
+import { createTRPCRouter, permissionProcedure, requirePermission } from "../init";
 
 // Internal cost is margin-sensitive: only callers who can view profit see it.
 // Keeps the public fields; drops the internal-cost ones unless allowed.
@@ -83,25 +85,36 @@ export const clientsRouter = createTRPCRouter({
       found(await getClient(getDb(), ctx.businessId, input.clientId)),
     ),
 
+  // A default rate or a budget needs clients.manageRates as well, on every
+  // way in: create, update and import (#7231).
   create: permissionProcedure("clients.create")
     .input(clientInputSchema)
-    .mutation(({ ctx, input }) =>
-      createClient(getDb(), ctx.businessId, ctx.session.user.id, input),
-    ),
+    .mutation(({ ctx, input }) => {
+      if (setsPricing(input)) requirePermission(ctx.permissions, "clients.manageRates");
+      return createClient(getDb(), ctx.businessId, ctx.session.user.id, input);
+    }),
 
   update: permissionProcedure("clients.edit")
     .input(clientIdInput.extend({ data: clientInputSchema }))
-    .mutation(async ({ ctx, input }) =>
-      found(
+    .mutation(async ({ ctx, input }) => {
+      const canManageRates = ctx.permissions.has("clients.manageRates");
+      if (!canManageRates) {
+        const stored = found(await getClient(getDb(), ctx.businessId, input.clientId));
+        if (changesPricing(stored, input.data)) {
+          requirePermission(ctx.permissions, "clients.manageRates");
+        }
+      }
+      return found(
         await updateClient(
           getDb(),
           ctx.businessId,
           ctx.session.user.id,
           input.clientId,
           input.data,
+          { keepPricing: !canManageRates },
         ),
-      ),
-    ),
+      );
+    }),
 
   archive: permissionProcedure("clients.archive")
     .input(clientIdInput)
@@ -143,9 +156,12 @@ export const clientsRouter = createTRPCRouter({
         rows: z.array(clientInputSchema).min(1).max(500),
       }),
     )
-    .mutation(({ ctx, input }) =>
-      importClients(getDb(), ctx.businessId, ctx.session.user.id, input.rows),
-    ),
+    .mutation(({ ctx, input }) => {
+      if (input.rows.some(setsPricing)) {
+        requirePermission(ctx.permissions, "clients.manageRates");
+      }
+      return importClients(getDb(), ctx.businessId, ctx.session.user.id, input.rows);
+    }),
 
   addNote: permissionProcedure("clients.edit")
     .input(clientIdInput.extend({ text: z.string().trim().min(1).max(10_000) }))

@@ -168,12 +168,58 @@ export async function createClient(
   });
 }
 
+// The default rate and the budget as they take effect: a currency or unit
+// without an amount means nothing.
+function clientPricing(row: {
+  defaultRateMinor?: number | null;
+  defaultRateCurrency?: string | null;
+  defaultRateUnit?: "hour" | "day";
+  budgetMinor?: number | null;
+  budgetCurrency?: string | null;
+}) {
+  const hasRate = row.defaultRateMinor != null;
+  const hasBudget = row.budgetMinor != null;
+  return {
+    rate: hasRate ? row.defaultRateMinor : null,
+    rateCurrency: hasRate ? (row.defaultRateCurrency ?? null) : null,
+    rateUnit: hasRate ? (row.defaultRateUnit ?? "hour") : null,
+    budget: hasBudget ? row.budgetMinor : null,
+    budgetCurrency: hasBudget ? (row.budgetCurrency ?? null) : null,
+  };
+}
+
+// Whether a new client would come with a rate or budget.
+export function setsPricing(input: ClientInput): boolean {
+  return input.defaultRateMinor != null || input.budgetMinor != null;
+}
+
+// Whether a save would change the stored rate or budget. A half that was left
+// out of the input counts as unchanged: with `keepPricing` it stays as it is.
+export function changesPricing(
+  stored: Parameters<typeof clientPricing>[0],
+  input: ClientInput,
+): boolean {
+  const before = clientPricing(stored);
+  const after = clientPricing(input);
+  return (
+    (input.defaultRateMinor !== undefined &&
+      (before.rate !== after.rate ||
+        before.rateCurrency !== after.rateCurrency ||
+        before.rateUnit !== after.rateUnit)) ||
+    (input.budgetMinor !== undefined &&
+      (before.budget !== after.budget || before.budgetCurrency !== after.budgetCurrency))
+  );
+}
+
 export async function updateClient(
   db: Db,
   businessId: string,
   userId: string,
   clientId: string,
   input: ClientInput,
+  // keepPricing: leave the stored rate and budget alone (a caller without
+  // clients.manageRates).
+  opts: { keepPricing?: boolean } = {},
 ) {
   return db.transaction(async (tx) => {
     const [updated] = await tx
@@ -195,11 +241,15 @@ export async function updateClient(
           : {}),
         companyNumber: input.companyNumber || null,
         vatNumber: input.vatNumber || null,
-        defaultRateMinor: input.defaultRateMinor ?? null,
-        defaultRateCurrency: input.defaultRateCurrency ?? null,
-        defaultRateUnit: input.defaultRateUnit ?? "hour",
-        budgetMinor: input.budgetMinor ?? null,
-        budgetCurrency: input.budgetCurrency ?? null,
+        ...(opts.keepPricing
+          ? {}
+          : {
+              defaultRateMinor: input.defaultRateMinor ?? null,
+              defaultRateCurrency: input.defaultRateCurrency ?? null,
+              defaultRateUnit: input.defaultRateUnit ?? "hour",
+              budgetMinor: input.budgetMinor ?? null,
+              budgetCurrency: input.budgetCurrency ?? null,
+            }),
         updatedAt: new Date(),
       })
       .where(

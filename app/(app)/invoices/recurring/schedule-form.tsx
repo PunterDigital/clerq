@@ -44,6 +44,7 @@ export function ScheduleForm({
   currencyOptions,
   standardRateConfigured,
   hasVatNumber,
+  canIssue,
   initial,
 }: {
   clients: { id: string; name: string }[];
@@ -51,6 +52,9 @@ export function ScheduleForm({
   currencyOptions: CurrencyOption[];
   standardRateConfigured: boolean;
   hasVatNumber: boolean;
+  // Automatic issuing needs invoices.issue: without it the box can only be
+  // cleared.
+  canIssue: boolean;
   initial?: ScheduleFormInitial;
 }) {
   const router = useRouter();
@@ -381,6 +385,7 @@ export function ScheduleForm({
             <input
               type="checkbox"
               checked={autoIssue}
+              disabled={!canIssue && !autoIssue}
               onChange={(e) => setAutoIssue(e.target.checked)}
               className="mt-0.5 size-4"
             />
@@ -392,6 +397,9 @@ export function ScheduleForm({
                 Assigns the invoice number and marks it sent without a manual
                 step. You still download and send the PDF yourself. Leave off to
                 review each draft before issuing.
+                {canIssue
+                  ? ""
+                  : " Your role can't issue invoices, so this has to be off to save."}
               </span>
             </span>
           </label>

@@ -82,11 +82,11 @@ export function TeamManager({
   customRoles,
   currentUserId,
   canInvite,
-  canRemove,
   canManageRoles,
   assignableRoles,
   assignableCustomRoleIds,
   roleEditableUserIds,
+  removableUserIds,
 }: {
   members: Member[];
   invitations: Invitation[];
@@ -94,11 +94,11 @@ export function TeamManager({
   customRoles: CustomRole[];
   currentUserId: string;
   canInvite: boolean;
-  canRemove: boolean;
   canManageRoles: boolean;
   assignableRoles: Role[];
   assignableCustomRoleIds: string[];
   roleEditableUserIds: string[];
+  removableUserIds: string[];
 }) {
   const assignable: Assignable = {
     roles: assignableRoles,
@@ -117,12 +117,17 @@ export function TeamManager({
         overrides={overrides}
         customRoles={customRoles}
         currentUserId={currentUserId}
-        canRemove={canRemove}
         canManageRoles={canManageRoles}
         assignable={assignable}
         roleEditableUserIds={roleEditableUserIds}
+        removableUserIds={removableUserIds}
       />
-      {canManageRoles ? <CustomRolesCard customRoles={customRoles} /> : null}
+      {canManageRoles ? (
+        <CustomRolesCard
+          customRoles={customRoles}
+          editableRoleIds={assignableCustomRoleIds}
+        />
+      ) : null}
     </div>
   );
 }
@@ -337,19 +342,19 @@ function MembersCard({
   overrides,
   customRoles,
   currentUserId,
-  canRemove,
   canManageRoles,
   assignable,
   roleEditableUserIds,
+  removableUserIds,
 }: {
   members: Member[];
   overrides: Override[];
   customRoles: CustomRole[];
   currentUserId: string;
-  canRemove: boolean;
   canManageRoles: boolean;
   assignable: Assignable;
   roleEditableUserIds: string[];
+  removableUserIds: string[];
 }) {
   return (
     <Card>
@@ -370,7 +375,7 @@ function MembersCard({
             )}
             customRoles={customRoles}
             isSelf={member.userId === currentUserId}
-            canRemove={canRemove}
+            canRemove={removableUserIds.includes(member.userId)}
             canManageRoles={canManageRoles}
             canChangeRole={roleEditableUserIds.includes(member.userId)}
             assignable={assignable}
@@ -395,10 +400,10 @@ function MemberRow({
   overrides: Override[];
   customRoles: CustomRole[];
   isSelf: boolean;
-  canRemove: boolean;
   canManageRoles: boolean;
-  // From the server: false for an owner (unless the viewer is one) and for
-  // anyone holding permissions the viewer lacks.
+  // Both from the server: false for an owner (unless the viewer is one) and
+  // for anyone holding permissions the viewer lacks.
+  canRemove: boolean;
   canChangeRole: boolean;
   assignable: Assignable;
 }) {
@@ -416,7 +421,7 @@ function MemberRow({
   );
 
   const canEditRole = canManageRoles && canChangeRole && !isSelf;
-  const canEditPermissions = canManageRoles && !isSelf && member.role !== "owner";
+  const canEditPermissions = canEditRole && member.role !== "owner";
   const options = roleOptions(assignable, customRoles, member);
 
   return (
@@ -586,7 +591,14 @@ function PermissionEditor({
 }
 
 // Create, edit and delete the business's own roles.
-function CustomRolesCard({ customRoles }: { customRoles: CustomRole[] }) {
+function CustomRolesCard({
+  customRoles,
+  editableRoleIds,
+}: {
+  customRoles: CustomRole[];
+  // The roles whose permissions the viewer all holds.
+  editableRoleIds: string[];
+}) {
   const [creating, setCreating] = useState(false);
 
   return (
@@ -603,7 +615,11 @@ function CustomRolesCard({ customRoles }: { customRoles: CustomRole[] }) {
           <p className="text-sm text-muted-foreground">No custom roles yet.</p>
         ) : null}
         {customRoles.map((role) => (
-          <CustomRoleRow key={role.id} role={role} />
+          <CustomRoleRow
+            key={role.id}
+            role={role}
+            editable={editableRoleIds.includes(role.id)}
+          />
         ))}
         {creating ? (
           <RoleEditor onDone={() => setCreating(false)} />
@@ -624,7 +640,7 @@ function CustomRolesCard({ customRoles }: { customRoles: CustomRole[] }) {
   );
 }
 
-function CustomRoleRow({ role }: { role: CustomRole }) {
+function CustomRoleRow({ role, editable }: { role: CustomRole; editable: boolean }) {
   const router = useRouter();
   const trpc = useTRPC();
   const [editing, setEditing] = useState(false);
@@ -645,19 +661,23 @@ function CustomRoleRow({ role }: { role: CustomRole }) {
           {role.permissions.length === 1 ? "permission" : "permissions"}
         </div>
       </div>
-      <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>
-        Edit
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        disabled={remove.isPending}
-        onClick={() => remove.mutate({ roleId: role.id })}
-        className="text-muted-foreground hover:text-destructive"
-      >
-        Delete
-      </Button>
+      {editable ? (
+        <>
+          <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>
+            Edit
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={remove.isPending}
+            onClick={() => remove.mutate({ roleId: role.id })}
+            className="text-muted-foreground hover:text-destructive"
+          >
+            Delete
+          </Button>
+        </>
+      ) : null}
       {remove.error ? (
         <p role="alert" className="text-xs text-destructive">
           {remove.error.message}

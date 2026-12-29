@@ -9,6 +9,7 @@ import {
   getUserSuspension,
 } from "@/modules/platform/service";
 import { getActiveMembership } from "@/server/membership";
+import type { Permission } from "@/modules/authz";
 import { getEffectiveSession } from "@/server/session";
 import type { AuthLoaders } from "@/server/trpc/init";
 
@@ -26,6 +27,14 @@ import type { AuthLoaders } from "@/server/trpc/init";
 export const getRequestSession = cache(async () => getEffectiveSession(await headers()));
 
 export const getRequestMembership = cache((userId: string) => getActiveMembership(userId));
+
+// What the signed-in person may do, for pages that hide a control the server
+// would refuse. Empty when there is no session or membership.
+export async function getRequestPermissions(): Promise<ReadonlySet<Permission>> {
+  const session = await getRequestSession();
+  const membership = session ? await getRequestMembership(session.user.id) : null;
+  return membership?.permissions ?? new Set();
+}
 
 const getRequestUserSuspension = cache((userId: string) =>
   getUserSuspension(getDb(), userId),
