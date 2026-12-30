@@ -2,16 +2,12 @@ import { and, asc, eq } from "drizzle-orm";
 
 import { getDb, schema, type Db } from "@/db";
 import {
-  applyOverrides,
-  isPermission,
   isRole,
-  permissionsForRole,
   ROLE_META,
-  sanitizePermissions,
   type Permission,
-  type PermissionEffect,
   type StoredRole,
 } from "@/modules/authz";
+import { loadMemberPermissions } from "@/modules/team/member-permissions";
 
 export type ActiveMembership = {
   businessMemberId: string;
@@ -106,60 +102,19 @@ async function resolveMembership(
   db: Db,
   membership: MembershipRow,
 ): Promise<ActiveMembership> {
-  const base = {
+  const { permissions, customRoleName } = await loadMemberPermissions(db, membership);
+  const roleName = isRole(membership.role)
+    ? ROLE_META[membership.role].label
+    : membership.businessRoleId
+      ? (customRoleName ?? "Custom role")
+      : "No role";
+  return {
     businessMemberId: membership.id,
     businessId: membership.businessId,
     role: membership.role,
     customRoleId: membership.businessRoleId,
-  };
-
-  // The owner wildcard is absolute: full permissions, overrides ignored.
-  if (membership.role === "owner") {
-    return {
-      ...base,
-      roleName: ROLE_META.owner.label,
-      permissions: permissionsForRole("owner"),
-    };
-  }
-
-  const overrideRows = await db
-    .select({
-      permission: schema.businessMemberPermission.permission,
-      effect: schema.businessMemberPermission.effect,
-    })
-    .from(schema.businessMemberPermission)
-    .where(eq(schema.businessMemberPermission.businessMemberId, membership.id));
-  const overrides = overrideRows.filter((row) =>
-    isPermission(row.permission),
-  ) as { permission: Permission; effect: PermissionEffect }[];
-
-  // Custom role: its permissions come from the business_role row.
-  if (membership.role === "custom" && membership.businessRoleId) {
-    const [customRole] = await db
-      .select({
-        name: schema.businessRole.name,
-        permissions: schema.businessRole.permissions,
-      })
-      .from(schema.businessRole)
-      .where(eq(schema.businessRole.id, membership.businessRoleId));
-    const rolePerms = sanitizePermissions(
-      (customRole?.permissions as string[]) ?? [],
-    );
-    return {
-      ...base,
-      roleName: customRole?.name ?? "Custom role",
-      permissions: applyOverrides(new Set(rolePerms), overrides),
-    };
-  }
-
-  // Predefined role. (A "custom" sentinel with no role id is treated as having
-  // no base permissions - a safe default for inconsistent data.)
-  const roleKey = isRole(membership.role) ? membership.role : null;
-  const basePerms = roleKey ? permissionsForRole(roleKey) : new Set<Permission>();
-  return {
-    ...base,
-    roleName: roleKey ? ROLE_META[roleKey].label : "No role",
-    permissions: applyOverrides(basePerms, overrides),
+    roleName,
+    permissions,
   };
 }
 

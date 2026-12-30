@@ -6,6 +6,8 @@ import { z } from "zod";
 import type { Db } from "@/db";
 import { schema } from "@/db";
 import {
+  assignableRoles,
+  holdsAll,
   ROLES,
   sanitizePermissions,
   type Permission,
@@ -13,6 +15,8 @@ import {
   type Role,
   type StoredRole,
 } from "@/modules/authz";
+
+import { loadMemberPermissions } from "./member-permissions";
 
 // Team membership and invitations. Every query is scoped by businessId (the
 // tenancy boundary), except invitation lookup by token - the token is itself
@@ -164,6 +168,7 @@ export async function updateCustomRole(
         updatedAt: new Date(),
       })
       .where(eq(schema.businessRole.id, roleId));
+    await revokeUnbackedInvitations(tx, businessId);
     return { ok: true, id: roleId };
   });
 }
@@ -324,17 +329,90 @@ export async function revokeInvitation(
   return updated ?? null;
 }
 
+type InvitationGrant = {
+  invitedByUserId: string;
+  role: StoredRole;
+  businessRoleId: string | null;
+};
+
+// Whether the person who sent an invitation could still send it today: they are
+// on the team, may invite, and may hand out its role (the rule `team.invite`
+// enforces). An invitation is only as good as the person behind it: without
+// this, someone who saw their removal coming could keep a link to come back
+// with (#7236). `lock` holds their membership row, so a removal that runs at the
+// same moment is either seen here or waits.
+async function inviterStandsBehind(
+  db: Db,
+  businessId: string,
+  invitation: InvitationGrant,
+  { lock = false } = {},
+): Promise<boolean> {
+  const query = db
+    .select({
+      id: schema.businessMember.id,
+      role: schema.businessMember.role,
+      businessRoleId: schema.businessMember.businessRoleId,
+    })
+    .from(schema.businessMember)
+    .where(
+      and(
+        eq(schema.businessMember.businessId, businessId),
+        eq(schema.businessMember.userId, invitation.invitedByUserId),
+      ),
+    );
+  const [inviter] = lock ? await query.for("update") : await query;
+  if (!inviter) return false;
+  if (inviter.role === "owner") return true;
+
+  const { permissions } = await loadMemberPermissions(db, inviter);
+  if (!permissions.has("team.invite")) return false;
+  if (invitation.role !== "custom") {
+    return assignableRoles(inviter.role, permissions).includes(invitation.role);
+  }
+  if (!invitation.businessRoleId) return false;
+  const customRole = await getCustomRole(db, businessId, invitation.businessRoleId);
+  return customRole !== null && holdsAll(permissions, customRole.permissions);
+}
+
+// Revokes the pending invitations nobody stands behind any more. Runs inside
+// every change that can take someone's right to invite away (removal, role,
+// permission override, an edited custom role), so the pending list stays true
+// and an invitation doesn't come back to life when they get the right again.
+async function revokeUnbackedInvitations(db: Db, businessId: string): Promise<void> {
+  const pending = await listPendingInvitations(db, businessId);
+  const unbacked: string[] = [];
+  for (const invitation of pending) {
+    if (!(await inviterStandsBehind(db, businessId, invitation))) {
+      unbacked.push(invitation.id);
+    }
+  }
+  if (unbacked.length === 0) return;
+  await db
+    .update(schema.businessInvitation)
+    .set({ status: "revoked", updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.businessInvitation.businessId, businessId),
+        eq(schema.businessInvitation.status, "pending"),
+        inArray(schema.businessInvitation.id, unbacked),
+      ),
+    );
+}
+
 // Token lookup for the accept screen. Unscoped by business on purpose: the
 // token is the credential. Returns just enough to render the invite, plus a
 // computed validity so the page can branch without re-deriving the rules.
 export async function getInvitationPreview(db: Db, token: string) {
-  const [row] = await db
+  const [found] = await db
     .select({
       email: schema.businessInvitation.email,
       role: schema.businessInvitation.role,
       status: schema.businessInvitation.status,
       expiresAt: schema.businessInvitation.expiresAt,
       businessName: schema.business.name,
+      businessId: schema.businessInvitation.businessId,
+      businessRoleId: schema.businessInvitation.businessRoleId,
+      invitedByUserId: schema.businessInvitation.invitedByUserId,
     })
     .from(schema.businessInvitation)
     .innerJoin(
@@ -342,9 +420,20 @@ export async function getInvitationPreview(db: Db, token: string) {
       eq(schema.businessInvitation.businessId, schema.business.id),
     )
     .where(eq(schema.businessInvitation.token, token));
-  if (!row) return null;
-  const valid = row.status === "pending" && row.expiresAt > new Date();
-  return { ...row, valid };
+  if (!found) return null;
+  const { businessId, businessRoleId, invitedByUserId, ...row } = found;
+  if (row.status !== "pending" || row.expiresAt <= new Date()) {
+    return { ...row, valid: false };
+  }
+  // Same rule as accepting: shown as revoked, which is what it amounts to.
+  const backed = await inviterStandsBehind(db, businessId, {
+    invitedByUserId,
+    role: row.role,
+    businessRoleId,
+  });
+  return backed
+    ? { ...row, valid: true }
+    : { ...row, status: "revoked" as const, valid: false };
 }
 
 type AcceptResult =
@@ -361,13 +450,23 @@ export async function acceptInvitation(
   token: string,
 ): Promise<AcceptResult> {
   return db.transaction(async (tx) => {
+    const byToken = eq(schema.businessInvitation.token, token);
+    const [sent] = await tx.select().from(schema.businessInvitation).where(byToken);
+    if (!sent) return { ok: false, reason: "invalid" };
+
+    // The inviter's row is locked before the invitation's, the order a removal
+    // takes them in. The invitation is read again once both are held, because a
+    // removal that was just ahead of us has revoked it.
+    const backed = await inviterStandsBehind(tx, sent.businessId, sent, { lock: true });
     const [invite] = await tx
       .select()
       .from(schema.businessInvitation)
-      .where(eq(schema.businessInvitation.token, token));
+      .where(byToken)
+      .for("update");
     if (!invite) return { ok: false, reason: "invalid" };
     if (invite.status !== "pending") return { ok: false, reason: "not_pending" };
     if (invite.expiresAt <= new Date()) return { ok: false, reason: "expired" };
+    if (!backed) return { ok: false, reason: "not_pending" };
 
     const [existing] = await tx
       .select({ id: schema.businessMember.id })
@@ -437,6 +536,7 @@ export async function removeMember(
           eq(schema.businessMember.userId, targetUserId),
         ),
       );
+    await revokeUnbackedInvitations(tx, businessId);
     return { ok: true };
   });
 }
@@ -486,6 +586,7 @@ export async function setMemberRole(
           eq(schema.businessMember.userId, targetUserId),
         ),
       );
+    await revokeUnbackedInvitations(tx, businessId);
     return { ok: true };
   });
 }
@@ -542,6 +643,7 @@ export async function setMemberCustomRole(
           eq(schema.businessMember.userId, targetUserId),
         ),
       );
+    await revokeUnbackedInvitations(tx, businessId);
     return { ok: true };
   });
 }
@@ -570,7 +672,8 @@ export async function setMemberPermission(
           eq(schema.businessMember.businessId, businessId),
           eq(schema.businessMember.userId, targetUserId),
         ),
-      );
+      )
+      .for("update");
     if (!member) return { ok: false, reason: "not_member" };
 
     // Replace any existing override for this permission (the unique index is
@@ -591,6 +694,7 @@ export async function setMemberPermission(
         effect,
       });
     }
+    await revokeUnbackedInvitations(tx, businessId);
     return { ok: true };
   });
 }

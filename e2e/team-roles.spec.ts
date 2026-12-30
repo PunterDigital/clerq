@@ -16,6 +16,7 @@ test.use({ storageState: DEMO_STATE });
 const tag = randomUUID().slice(0, 8);
 const ownerId = `e2e-roles-owner-${tag}`;
 const adminId = `e2e-roles-admin-${tag}`;
+const leaverId = `e2e-roles-leaver-${tag}`;
 let demoUserId = "";
 let businessId = "";
 let previousActiveBusiness: string | null = null;
@@ -49,6 +50,7 @@ test.beforeAll(async () => {
     for (const [id, name] of [
       [ownerId, "Rhea Owner"],
       [adminId, "Ari Admin"],
+      [leaverId, "Lee Leaver"],
     ]) {
       await db.query(
         `insert into "user" (id, name, email, email_verified) values ($1, $2, $3, true)`,
@@ -92,7 +94,7 @@ test.afterAll(async () => {
     await db.query(`delete from business_member where business_id = $1`, [businessId]);
     await db.query(`delete from business_role where business_id = $1`, [businessId]);
     await db.query(`delete from business where id = $1`, [businessId]);
-    await db.query(`delete from "user" where id = any($1)`, [[ownerId, adminId]]);
+    await db.query(`delete from "user" where id = any($1)`, [[ownerId, adminId, leaverId]]);
   });
 });
 
@@ -162,6 +164,45 @@ test("a manager's invite picker only offers roles within their own permissions",
   expect(await forged.text()).toContain("permissions you don't have yourself");
 
   expect(errors).toEqual([]);
+});
+
+// #7236: removing someone ends the invitations they sent, so a link they kept
+// doesn't bring them back.
+test("a removed person's own invitation no longer works", async ({ page }) => {
+  const token = `e2e-leaver-token-${tag}`;
+  const invitee = `e2e-roles-comeback-${tag}@clerq.test`;
+  await withDb(async (db) => {
+    await db.query(
+      `insert into business_member (business_id, user_id, role) values ($1, $2, 'member')`,
+      [businessId, leaverId],
+    );
+    await db.query(
+      `insert into business_member_permission (business_id, business_member_id, permission, effect)
+       select business_id, id, 'team.invite', 'grant' from business_member
+       where business_id = $1 and user_id = $2`,
+      [businessId, leaverId],
+    );
+    await db.query(
+      `insert into business_invitation (business_id, email, role, token, invited_by_user_id, expires_at)
+       values ($1, $2, 'member', $3, $4, now() + interval '7 days')`,
+      [businessId, invitee, token, leaverId],
+    );
+  });
+
+  await page.goto(`/invite/${token}`);
+  await expect(page.getByText("Join Roles Studio").first()).toBeVisible();
+
+  await page.goto("/settings/team");
+  await expect(page.getByText(invitee)).toBeVisible();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByText("Lee Leaver")).toHaveCount(0);
+  await expect(page.getByText(invitee)).toHaveCount(0);
+
+  await page.goto(`/invite/${token}`);
+  await expect(page.getByText("This invite was revoked.")).toBeVisible();
+  const accept = await page.request.post("/api/trpc/team.accept", { data: { json: { token } } });
+  expect(accept.status()).toBe(400);
+  expect(await accept.text()).toContain("no longer valid");
 });
 
 // #7231: a block on one permission also holds in the forms that reach the
