@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { dataUrlMatchesContent } from "@/lib/file-type";
 import {
+  isReceiptScanConfigured,
   ReceiptScanError,
   scanReceipt,
 } from "@/modules/expenses/ocr";
@@ -30,6 +31,7 @@ import {
   UnknownTagError,
   updateTag,
 } from "@/modules/expenses/tags";
+import { scanLimits, takeUse, waitText } from "@/server/usage-limit";
 
 import { createTRPCRouter, permissionProcedure } from "../init";
 
@@ -175,7 +177,18 @@ export const expensesRouter = createTRPCRouter({
   // creating an expense. Nothing is persisted here - the user reviews first.
   scanReceipt: permissionProcedure("expenses.create")
     .input(scanReceiptInput)
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
+      // Every scan is a paid call, so there's a limit per person and per
+      // business (#7307).
+      if (isReceiptScanConfigured()) {
+        const wait = takeUse(scanLimits(ctx.session.user.id, ctx.businessId));
+        if (wait > 0) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: `That's a lot of receipts at once - you can scan again ${waitText(wait)}`,
+          });
+        }
+      }
       try {
         return await scanReceipt(input);
       } catch (error) {

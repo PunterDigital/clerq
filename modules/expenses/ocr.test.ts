@@ -153,6 +153,9 @@ describe("scanReceipt", () => {
     expect(payload.response_format).toEqual({ type: "json_object" });
     // Extraction doesn't need reasoning; it's off so scans stay fast and cheap.
     expect(payload.reasoning).toEqual({ effort: "none" });
+    // The answer has a maximum length, and the call a time limit (#7307).
+    expect(payload.max_tokens).toBe(500);
+    expect(init.signal).toBeInstanceOf(AbortSignal);
     // The receipt image is included as an image_url content part.
     const parts = payload.messages.at(-1).content;
     expect(parts).toContainEqual({
@@ -232,6 +235,25 @@ describe("scanReceipt", () => {
     ).rejects.toThrow(ReceiptScanError);
     // Never reaches the network without a key.
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("stops waiting when the service takes too long, before or during the answer (#7307)", async () => {
+    const untilStopped = (signal: AbortSignal) =>
+      new Promise<never>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
+      });
+    const neverAnswers = (async (_url: string, init: RequestInit) =>
+      untilStopped(init.signal!)) as unknown as typeof fetch;
+    const neverFinishes = (async (_url: string, init: RequestInit) => ({
+      ok: true,
+      json: () => untilStopped(init.signal!),
+    })) as unknown as typeof fetch;
+
+    for (const fetch of [neverAnswers, neverFinishes]) {
+      const scan = scanReceipt(IMAGE, { fetch, config: CONFIG, timeoutMs: 10 });
+      await expect(scan).rejects.toBeInstanceOf(ReceiptScanError);
+      await expect(scan).rejects.toThrow("took too long");
+    }
   });
 
   it("throws ReceiptScanError on a non-OK response", async () => {

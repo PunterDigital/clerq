@@ -21,6 +21,10 @@ const CHAT_COMPLETIONS_PATH = "/chat/completions";
 // who prefer another vision model (any OpenRouter model that accepts images).
 const DEFAULT_MODEL = "qwen/qwen3.7-flash";
 
+// The answer is one small JSON object, and nobody waits longer than this for it.
+const MAX_ANSWER_TOKENS = 500;
+const SCAN_TIMEOUT_MS = 30_000;
+
 // OpenRouter attributes requests to the calling app from these headers, which is
 // how Clerq shows up on its dashboards. They name Clerq itself rather than the
 // individual instance, so there's nothing per-deployment to configure.
@@ -115,7 +119,14 @@ export type ScanDeps = {
   // Injected in tests; defaults to the global fetch in production.
   fetch?: typeof fetch;
   config?: ReceiptScanConfig;
+  timeoutMs?: number;
 };
+
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && error.name === "TimeoutError";
+}
+
+const TOO_SLOW = "Reading the receipt took too long";
 
 // Trim a model string and collapse blanks to null, so the form never gets an
 // empty string it has to special-case.
@@ -194,6 +205,7 @@ export async function scanReceipt(
         model: config.model,
         // Low temperature: this is extraction, not creative writing.
         temperature: 0,
+        max_tokens: MAX_ANSWER_TOKENS,
         response_format: { type: "json_object" },
         // Several vision models on OpenRouter (Qwen3.7 Flash included) reason by
         // default. Reading a receipt doesn't need it, and turning it off keeps
@@ -216,8 +228,11 @@ export async function scanReceipt(
           },
         ],
       }),
+      // Covers reading the answer too, not only the wait for its start.
+      signal: AbortSignal.timeout(deps.timeoutMs ?? SCAN_TIMEOUT_MS),
     });
-  } catch {
+  } catch (error) {
+    if (isTimeout(error)) throw new ReceiptScanError(TOO_SLOW);
     throw new ReceiptScanError("Could not reach the receipt scanning service");
   }
 
@@ -230,7 +245,8 @@ export async function scanReceipt(
   let body: unknown;
   try {
     body = await response.json();
-  } catch {
+  } catch (error) {
+    if (isTimeout(error)) throw new ReceiptScanError(TOO_SLOW);
     throw new ReceiptScanError("The receipt scanning service returned no data");
   }
 
