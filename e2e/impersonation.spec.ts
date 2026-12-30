@@ -105,6 +105,10 @@ test("support impersonation: view as a customer read-only, then stop", async ({ 
   // The data export is off, and System Administration isn't reachable as them.
   const exportResponse = await page.request.get("/api/export");
   expect(exportResponse.status()).toBe(403);
+  const receiptsResponse = await page.request.get(
+    "/api/expenses/receipts?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z",
+  );
+  expect(receiptsResponse.status()).toBe(403);
   await page.goto("/system-admin");
   await expect(page).not.toHaveURL(/system-admin/);
 

@@ -28,6 +28,14 @@ export async function GET(req: Request): Promise<Response> {
     return membership;
   }
 
+  // Same rule as /api/export: no bulk copies of a user's documents while a
+  // platform admin is viewing as them (#7259).
+  if (membership.impersonating) {
+    return new Response("Downloading receipts is off while viewing as another user", {
+      status: 403,
+    });
+  }
+
   const url = new URL(req.url);
   const from = new Date(url.searchParams.get("from") ?? "");
   const to = new Date(url.searchParams.get("to") ?? "");
