@@ -13,8 +13,12 @@ import {
   getSchedule,
   listGeneratedInvoices,
   listSchedules,
+  MAX_ACTIVE_SCHEDULES,
+  MAX_INVOICES_PER_BUSINESS_PER_RUN,
   runDueSchedules,
+  ScheduleLimitError,
   setScheduleStatus,
+  startsTooLongAgo,
   updateSchedule,
   type ScheduleInput,
 } from "./recurring";
@@ -233,6 +237,109 @@ describe("runDueSchedules", () => {
     expect(invoices[0].status).toBe("draft");
     const after = await getSchedule(db, businessA.id, s!.id);
     expect(after?.lastError).toBeTruthy();
+  });
+});
+
+describe("a sweep shared by every business (#7288)", () => {
+  async function newBusiness(name: string) {
+    const [biz] = await db
+      .insert(schema.business)
+      .values({ name, currency: "EUR" })
+      .returning();
+    const client = await createClient(db, biz.id, userA, { name, contacts: [] });
+    return { id: biz.id, clientId: client.id };
+  }
+
+  async function addSchedules(
+    biz: { id: string; clientId: string },
+    n: number,
+    overrides: Partial<ScheduleInput> = {},
+  ) {
+    const input = scheduleInput(biz.clientId, overrides);
+    return db
+      .insert(schema.invoiceSchedule)
+      .values(
+        Array.from({ length: n }, () => ({
+          ...input,
+          businessId: biz.id,
+          nextRunAt: input.startDate,
+          anchorDay: input.frequency === "weekly" ? null : 15,
+        })),
+      )
+      .returning();
+  }
+
+  const invoicesOf = (businessId: string) =>
+    db
+      .select({ id: schema.invoice.id, seq: schema.invoice.createdAt })
+      .from(schema.invoice)
+      .where(eq(schema.invoice.businessId, businessId))
+      .orderBy(schema.invoice.createdAt);
+
+  it("gives each business a turn, and rolls the rest over to the next sweep", async () => {
+    const big = await newBusiness("Big backlog");
+    const small = await newBusiness("One retainer");
+    // Weekly since January: more than 200 due together, and all older than the
+    // other business's single retainer.
+    await addSchedules(big, 6, { frequency: "weekly", startDate: utc("2026-01-01") });
+    await addSchedules(small, 1, { startDate: utc("2026-12-15") });
+    const now = utc("2026-12-20");
+
+    await runDueSchedules(db, now);
+    const [first] = await invoicesOf(small.id);
+    const afterOne = await invoicesOf(big.id);
+    expect(afterOne).toHaveLength(MAX_INVOICES_PER_BUSINESS_PER_RUN);
+    expect(afterOne.filter((inv) => inv.seq < first.seq)).toHaveLength(10);
+    // Every schedule of the big one moved, not only the first.
+    const schedules = await listSchedules(db, big.id);
+    expect(schedules.every((s) => s.generatedCount > 0)).toBe(true);
+
+    // 51 weeks each from January 1 to December 17.
+    await runDueSchedules(db, now);
+    expect(await invoicesOf(big.id)).toHaveLength(6 * 51);
+    expect(await invoicesOf(small.id)).toHaveLength(1);
+  }, 60_000);
+
+  it("generates nothing for a suspended business", async () => {
+    const biz = await newBusiness("Suspended");
+    await addSchedules(biz, 1);
+    await db
+      .insert(schema.businessSuspension)
+      .values({ businessId: biz.id, suspendedAt: utc("2026-01-10") });
+    await runDueSchedules(db, utc("2026-03-20"));
+    expect(await invoicesOf(biz.id)).toHaveLength(0);
+
+    await db
+      .delete(schema.businessSuspension)
+      .where(eq(schema.businessSuspension.businessId, biz.id));
+    await runDueSchedules(db, utc("2026-03-20"));
+    expect(await invoicesOf(biz.id)).toHaveLength(3);
+  });
+
+  it("allows 200 active schedules; ones that already run above that keep running", async () => {
+    const biz = await newBusiness("Many");
+    const rows = await addSchedules(biz, MAX_ACTIVE_SCHEDULES + 5, {
+      startDate: utc("2030-01-15"),
+    });
+    const input = scheduleInput(biz.clientId, { startDate: utc("2030-01-15") });
+    await expect(createSchedule(db, biz.id, input)).rejects.toBeInstanceOf(ScheduleLimitError);
+    expect((await listSchedules(db, biz.id)).every((s) => s.status === "active")).toBe(true);
+
+    // Pausing always works; resuming needs room.
+    await setScheduleStatus(db, biz.id, rows[0].id, "paused");
+    await expect(
+      setScheduleStatus(db, biz.id, rows[0].id, "active"),
+    ).rejects.toBeInstanceOf(ScheduleLimitError);
+    for (const row of rows.slice(1, 6)) await setScheduleStatus(db, biz.id, row.id, "ended");
+    expect((await setScheduleStatus(db, biz.id, rows[0].id, "active"))?.status).toBe("active");
+    await expect(createSchedule(db, biz.id, input)).rejects.toBeInstanceOf(ScheduleLimitError);
+  }, 30_000);
+
+  it("takes a start date up to a year back", () => {
+    const now = new Date("2026-12-31T15:00:00Z");
+    expect(startsTooLongAgo(utc("2025-12-31"), now)).toBe(false);
+    expect(startsTooLongAgo(utc("2025-12-01"), now)).toBe(true);
+    expect(startsTooLongAgo(utc("2027-06-01"), now)).toBe(false);
   });
 });
 

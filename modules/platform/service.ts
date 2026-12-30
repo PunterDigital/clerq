@@ -13,6 +13,7 @@ import { z } from "zod";
 import type { Db } from "@/db";
 import { schema } from "@/db";
 import { isRole, ROLE_META } from "@/modules/authz";
+import { skipMissedOccurrences } from "@/modules/billing/recurring";
 
 export const listQuerySchema = z.object({
   search: z.string().trim().max(320).optional(),
@@ -249,12 +250,16 @@ export async function reactivateBusiness(
   db: Db,
   businessId: string,
 ): Promise<ReactivateResult> {
-  const deleted = await db
-    .delete(schema.businessSuspension)
-    .where(eq(schema.businessSuspension.businessId, businessId))
-    .returning({ businessId: schema.businessSuspension.businessId });
-  if (deleted.length === 0) return { ok: false, reason: "not_suspended" };
-  return { ok: true };
+  return db.transaction(async (tx) => {
+    const deleted = await tx
+      .delete(schema.businessSuspension)
+      .where(eq(schema.businessSuspension.businessId, businessId))
+      .returning({ businessId: schema.businessSuspension.businessId });
+    if (deleted.length === 0) return { ok: false, reason: "not_suspended" };
+    // Recurring invoices stood still; they go on from their next date.
+    await skipMissedOccurrences(tx, businessId);
+    return { ok: true };
+  });
 }
 
 // ---------------------------------------------------------------------------

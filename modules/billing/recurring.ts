@@ -10,10 +10,11 @@
 // next_run_at advanced in the same transaction (the pattern invoice numbering
 // already uses), so two overlapping ticks can never double-bill.
 
-import { and, asc, eq, lte } from "drizzle-orm";
+import { and, asc, count, eq, lte, notExists } from "drizzle-orm";
 
 import type { Db } from "@/db";
 import { schema } from "@/db";
+import { lockForBusiness } from "@/db/lock";
 
 import { issueInvoice } from "./invoices";
 import {
@@ -31,6 +32,47 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 // years in the past, we bill forward in bounded steps rather than in one
 // unbounded burst, and the remainder rolls to the next tick.
 const MAX_CATCHUP_PER_RUN = 60;
+
+// Every business shares one sweep (#7288), so businesses take turns: one
+// schedule each, a few invoices at a time. A business that reaches its share for
+// this tick continues on the next one.
+const INVOICES_PER_TURN = 10;
+export const MAX_INVOICES_PER_BUSINESS_PER_RUN = 200;
+
+// How many schedules a business can have active. Ones that were active before
+// this limit existed keep running, also above it.
+export const MAX_ACTIVE_SCHEDULES = 200;
+
+export class ScheduleLimitError extends Error {
+  constructor() {
+    super(
+      `A business can have ${MAX_ACTIVE_SCHEDULES} active recurring invoices. Pause or end one first.`,
+    );
+    this.name = "ScheduleLimitError";
+  }
+}
+
+async function assertRoomForActiveSchedule(tx: Db, businessId: string): Promise<void> {
+  await lockForBusiness(tx, "active-schedules", businessId);
+  const [row] = await tx
+    .select({ total: count() })
+    .from(schema.invoiceSchedule)
+    .where(
+      and(
+        eq(schema.invoiceSchedule.businessId, businessId),
+        eq(schema.invoiceSchedule.status, "active"),
+      ),
+    );
+  if (row.total >= MAX_ACTIVE_SCHEDULES) throw new ScheduleLimitError();
+}
+
+// A new schedule can start up to a year back, to catch up on work already done.
+// Two days of slack: a date is midnight UTC of a day in the user's time zone.
+export function startsTooLongAgo(startDate: Date, now: Date = new Date()): boolean {
+  const earliest = new Date(now);
+  earliest.setUTCFullYear(earliest.getUTCFullYear() - 1);
+  return startDate.getTime() < earliest.getTime() - 2 * MS_PER_DAY;
+}
 
 export type ScheduleLineInput = { description: string; amountMinor: number };
 
@@ -116,6 +158,7 @@ export async function createSchedule(
     return null;
   }
   return db.transaction(async (tx) => {
+    await assertRoomForActiveSchedule(tx, businessId);
     const [created] = await tx
       .insert(schema.invoiceSchedule)
       .values({
@@ -220,6 +263,45 @@ export async function updateSchedule(
   });
 }
 
+// The first occurrence after `now`.
+function skipMissed(schedule: ScheduleRow, now: Date): Date {
+  const cadence = cadenceOf(schedule);
+  let nextRunAt = schedule.nextRunAt;
+  let guard = 0;
+  while (nextRunAt <= now && guard < 1000) {
+    nextRunAt = nextOccurrence(nextRunAt, cadence);
+    guard += 1;
+  }
+  return nextRunAt;
+}
+
+// When a business's suspension ends, its active schedules go on from the next
+// date. What was missed is skipped, the same as after a pause.
+export async function skipMissedOccurrences(
+  tx: Db,
+  businessId: string,
+  now: Date = new Date(),
+): Promise<void> {
+  const missed = await tx
+    .select()
+    .from(schema.invoiceSchedule)
+    .where(
+      and(
+        eq(schema.invoiceSchedule.businessId, businessId),
+        eq(schema.invoiceSchedule.status, "active"),
+        lte(schema.invoiceSchedule.nextRunAt, now),
+      ),
+    )
+    .orderBy(asc(schema.invoiceSchedule.id))
+    .for("update");
+  for (const schedule of missed) {
+    await tx
+      .update(schema.invoiceSchedule)
+      .set({ nextRunAt: skipMissed(schedule, now), updatedAt: now })
+      .where(eq(schema.invoiceSchedule.id, schedule.id));
+  }
+}
+
 // active <-> paused, and either -> ended. Ended is terminal (to restart, make
 // a fresh schedule). Resuming rolls next_run_at forward past any occurrences
 // missed while paused, so a pause is a skip, never a deferred back-bill.
@@ -246,12 +328,8 @@ export async function setScheduleStatus(
 
     let nextRunAt = existing.nextRunAt;
     if (status === "active" && existing.status === "paused") {
-      const cadence = cadenceOf(existing);
-      let guard = 0;
-      while (nextRunAt <= now && guard < 1000) {
-        nextRunAt = nextOccurrence(nextRunAt, cadence);
-        guard += 1;
-      }
+      await assertRoomForActiveSchedule(tx, businessId);
+      nextRunAt = skipMissed(existing, now);
     }
 
     const [updated] = await tx
@@ -447,6 +525,8 @@ type RunOutcome = {
   businessId: string;
   autoIssue: boolean;
   generatedInvoiceIds: string[];
+  // Stopped at the maximum with more invoices still due.
+  more: boolean;
 };
 
 // Generates every occurrence a schedule owes up to `now` (one, when called by
@@ -472,6 +552,12 @@ async function runScheduleTransaction(
     // Only active schedules generate. (Paused/ended never reach the sweep;
     // generateNow re-checks here so a stale click can't revive one.)
     if (!schedule || schedule.status !== "active") return null;
+    // The business may have been suspended since the sweep began.
+    const [suspension] = await tx
+      .select({ businessId: schema.businessSuspension.businessId })
+      .from(schema.businessSuspension)
+      .where(eq(schema.businessSuspension.businessId, businessId));
+    if (suspension) return null;
 
     const lines = await tx
       .select()
@@ -545,6 +631,7 @@ async function runScheduleTransaction(
       businessId,
       autoIssue: schedule.autoIssue,
       generatedInvoiceIds,
+      more: status === "active" && nextRunAt <= opts.now,
     };
   });
 }
@@ -614,8 +701,18 @@ export async function runDueSchedules(
       and(
         eq(schema.invoiceSchedule.status, "active"),
         lte(schema.invoiceSchedule.nextRunAt, now),
+        // A suspended business generates nothing; see skipMissedOccurrences.
+        notExists(
+          db
+            .select({ businessId: schema.businessSuspension.businessId })
+            .from(schema.businessSuspension)
+            .where(
+              eq(schema.businessSuspension.businessId, schema.invoiceSchedule.businessId),
+            ),
+        ),
       ),
-    );
+    )
+    .orderBy(asc(schema.invoiceSchedule.nextRunAt), asc(schema.invoiceSchedule.id));
 
   const summary: RunSummary = {
     schedulesRun: 0,
@@ -624,32 +721,68 @@ export async function runDueSchedules(
     errors: 0,
   };
 
+  type Queue = {
+    schedules: { id: string; generated: number; problem: string | null }[];
+    budget: number;
+  };
+  const queues = new Map<string, Queue>();
   for (const row of due) {
-    try {
-      const outcome = await runScheduleTransaction(db, row.businessId, row.id, {
-        now,
-        force: false,
-        max: MAX_CATCHUP_PER_RUN,
-      });
-      if (!outcome || outcome.generatedInvoiceIds.length === 0) continue;
-      summary.schedulesRun += 1;
-      summary.invoicesGenerated += outcome.generatedInvoiceIds.length;
-      if (outcome.autoIssue) {
-        const problem = await autoIssueGenerated(db, outcome);
-        summary.invoicesIssued += outcome.generatedInvoiceIds.length;
-        if (problem) {
-          summary.errors += 1;
-          await recordScheduleError(db, row.id, problem, now);
-        }
+    let queue = queues.get(row.businessId);
+    if (!queue) {
+      queue = { schedules: [], budget: MAX_INVOICES_PER_BUSINESS_PER_RUN };
+      queues.set(row.businessId, queue);
+    }
+    queue.schedules.push({ id: row.id, generated: 0, problem: null });
+  }
+
+  while (queues.size > 0) {
+    for (const [businessId, queue] of queues) {
+      const schedule = queue.schedules.shift();
+      if (!schedule || queue.budget <= 0) {
+        queues.delete(businessId);
+        continue;
       }
-    } catch (err) {
-      summary.errors += 1;
-      await recordScheduleError(
-        db,
-        row.id,
-        err instanceof Error ? err.message : "Generation failed",
-        now,
-      );
+      try {
+        const outcome = await runScheduleTransaction(db, businessId, schedule.id, {
+          now,
+          force: false,
+          max: Math.min(
+            INVOICES_PER_TURN,
+            queue.budget,
+            MAX_CATCHUP_PER_RUN - schedule.generated,
+          ),
+        });
+        if (!outcome || outcome.generatedInvoiceIds.length === 0) continue;
+        const generated = outcome.generatedInvoiceIds.length;
+        if (schedule.generated === 0) summary.schedulesRun += 1;
+        schedule.generated += generated;
+        queue.budget -= generated;
+        summary.invoicesGenerated += generated;
+        // Behind the business's other schedules, so each of them gets a turn.
+        if (outcome.more && schedule.generated < MAX_CATCHUP_PER_RUN) {
+          queue.schedules.push(schedule);
+        }
+        if (outcome.autoIssue) {
+          const problem = await autoIssueGenerated(db, outcome);
+          summary.invoicesIssued += generated;
+          if (problem && !schedule.problem) {
+            summary.errors += 1;
+            schedule.problem = problem;
+          }
+          // A turn without a problem doesn't hide one from an earlier turn.
+          if (schedule.problem) {
+            await recordScheduleError(db, schedule.id, schedule.problem, now);
+          }
+        }
+      } catch (err) {
+        summary.errors += 1;
+        await recordScheduleError(
+          db,
+          schedule.id,
+          err instanceof Error ? err.message : "Generation failed",
+          now,
+        );
+      }
     }
   }
 

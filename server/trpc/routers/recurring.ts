@@ -12,7 +12,9 @@ import {
   getSchedule,
   listGeneratedInvoices,
   listSchedules,
+  ScheduleLimitError,
   setScheduleStatus,
+  startsTooLongAgo,
   updateSchedule,
   type ScheduleInput,
 } from "@/modules/billing/recurring";
@@ -24,6 +26,26 @@ function found<T>(row: T | null): T {
     throw new TRPCError({ code: "NOT_FOUND", message: "No such recurring invoice" });
   }
   return row;
+}
+
+async function withinLimit<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof ScheduleLimitError) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+    }
+    throw error;
+  }
+}
+
+function requireRecentStart(startDate: Date) {
+  if (startsTooLongAgo(startDate)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "The start date can be at most a year ago",
+    });
+  }
 }
 
 const lineSchema = z.object({
@@ -150,12 +172,10 @@ export const recurringRouter = createTRPCRouter({
     .input(recurringBodySchema)
     .mutation(async ({ ctx, input }) => {
       if (input.autoIssue) requirePermission(ctx.permissions, "invoices.issue");
+      requireRecentStart(input.startDate);
+      const schedule = await toScheduleInput(ctx.businessId, input);
       return found(
-        await createSchedule(
-          getDb(),
-          ctx.businessId,
-          await toScheduleInput(ctx.businessId, input),
-        ),
+        await withinLimit(() => createSchedule(getDb(), ctx.businessId, schedule)),
       );
     }),
 
@@ -163,6 +183,14 @@ export const recurringRouter = createTRPCRouter({
     .input(z.object({ scheduleId: z.string().uuid(), data: recurringBodySchema }))
     .mutation(async ({ ctx, input }) => {
       if (input.data.autoIssue) requirePermission(ctx.permissions, "invoices.issue");
+      // A schedule that has run for years keeps its own start date.
+      const current = found(
+        await getSchedule(getDb(), ctx.businessId, input.scheduleId),
+      );
+      const day = (date: Date) => date.toISOString().slice(0, 10);
+      if (day(input.data.startDate) !== day(current.startDate)) {
+        requireRecentStart(input.data.startDate);
+      }
       return found(
         await updateSchedule(
           getDb(),
@@ -185,11 +213,8 @@ export const recurringRouter = createTRPCRouter({
         await requireIssueIfAutoIssued(ctx, input.scheduleId);
       }
       return found(
-        await setScheduleStatus(
-          getDb(),
-          ctx.businessId,
-          input.scheduleId,
-          input.status,
+        await withinLimit(() =>
+          setScheduleStatus(getDb(), ctx.businessId, input.scheduleId, input.status),
         ),
       );
     }),
