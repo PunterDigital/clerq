@@ -10,7 +10,7 @@ Requires Node 24+, pnpm 10+, and Postgres (or Docker).
 
 ```bash
 pnpm install
-cp .env.example .env        # point DATABASE_URL at your Postgres
+cp .env.example .env        # point DATABASE_URL at your Postgres, set BETTER_AUTH_SECRET
 pnpm db:migrate
 pnpm dev
 ```
