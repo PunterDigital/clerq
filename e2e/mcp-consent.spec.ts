@@ -126,3 +126,68 @@ test("MCP connect: consent page first, code only after Authorize", async ({
 
   expect(errors).toEqual([]);
 });
+
+// #7251: a connected app shows under Settings -> Connect to AI, and
+// disconnecting it there ends its access at once.
+test("MCP connect: the app is listed, and Disconnect ends its access", async ({
+  page,
+  playwright,
+  baseURL,
+}) => {
+  const name = `E2E disconnect ${Date.now()}`;
+  const client = await playwright.request.newContext({
+    baseURL,
+    storageState: { cookies: [], origins: [] },
+  });
+  const callback = `${baseURL}/e2e-oauth-callback`;
+  const registered = await client.post("/api/auth/mcp/register", {
+    data: { redirect_uris: [callback], token_endpoint_auth_method: "none", client_name: name },
+  });
+  const { client_id } = (await registered.json()) as { client_id: string };
+
+  const authorize = new URLSearchParams({
+    client_id,
+    redirect_uri: callback,
+    response_type: "code",
+    code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    code_challenge_method: "S256",
+    scope: "openid offline_access clerq:read",
+  });
+  await page.goto(`/api/auth/mcp/authorize?${authorize.toString()}`);
+  await page.getByRole("button", { name: "Authorize" }).click();
+  await expect(page).toHaveURL(/\/e2e-oauth-callback\?/);
+  const token = await client.post("/api/auth/mcp/token", {
+    form: {
+      grant_type: "authorization_code",
+      code: new URL(page.url()).searchParams.get("code") ?? "",
+      redirect_uri: callback,
+      client_id,
+      code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+    },
+  });
+  expect(token.status(), await token.text()).toBe(200);
+  const { access_token } = (await token.json()) as { access_token: string };
+  const headers = {
+    authorization: `Bearer ${access_token}`,
+    accept: "application/json, text/event-stream",
+  };
+  const whoami = () =>
+    client.post("/api/mcp", {
+      headers,
+      data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "whoami", arguments: {} } },
+    });
+  expect((await whoami()).status()).toBe(200);
+  // Its own token row, refresh token included, stays private.
+  expect((await client.get("/api/auth/mcp/get-session", { headers })).status()).toBe(404);
+
+  await page.goto("/settings/ai");
+  const row = page.getByTestId("connected-app-row").filter({ hasText: name });
+  await expect(row).toContainText(new URL(callback).host);
+  await expect(row).toContainText("Can look, not change");
+  await row.getByRole("button", { name: `Disconnect ${name}` }).click();
+  await row.getByRole("button", { name: "Confirm disconnect" }).click();
+  await expect(row).toHaveCount(0);
+
+  expect((await whoami()).status()).toBe(401);
+  await client.dispose();
+});

@@ -10,6 +10,7 @@ import { GET as protectedResourceMetadata } from "@/app/.well-known/oauth-protec
 import { POST as mcpRoute } from "@/app/api/mcp/route";
 
 import { getAuth } from "./auth";
+import { createClerqCaller, mcpContextForUser } from "./mcp/caller";
 import { getConsentRequest } from "./mcp/consent-request";
 
 // #5579: the MCP authorize endpoint must never hand a code straight to a
@@ -292,7 +293,7 @@ describe("what a connected app may do", () => {
     });
     expect(token.status).toBe(200);
     const tokens = (await token.json()) as { access_token: string; refresh_token?: string };
-    return { request, tokens, businessId: biz.id };
+    return { request, tokens, businessId: biz.id, userId };
   }
 
   async function tool(accessToken: string, name: string, args: Record<string, unknown> = {}) {
@@ -384,6 +385,144 @@ describe("what a connected app may do", () => {
     const { jar } = await signUp("made-up@t.dev");
     const res = await call(authorizePath({ scope: "openid clerq:everything" }), { jar });
     expect(res.headers.get("location") ?? "").toContain("error=invalid_scope");
+  });
+
+  // #7251: people could not see or stop a connected app.
+  describe("seeing and disconnecting an app", () => {
+    const OFFLINE = "openid offline_access clerq:read";
+    const as = (userId: string) => createClerqCaller(mcpContextForUser(userId, new Headers()));
+
+    const refresh = (refreshToken?: string) =>
+      call("/mcp/token", {
+        method: "POST",
+        body: { grant_type: "refresh_token", refresh_token: refreshToken, client_id: clientId },
+      });
+
+    const mcpStatus = async (accessToken: string) =>
+      (
+        await mcpRoute(
+          new Request(`${BASE}/api/mcp`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${accessToken}` },
+          }),
+        )
+      ).status;
+
+    it("lists an app once, with what it may do, and only to its own user", async () => {
+      const { tokens, userId } = await connect(OFFLINE);
+      const app = { clientId, name: "Claude", hosts: ["evil.example"], access: "read" };
+      const [listed, ...rest] = await as(userId).connections.list();
+      expect(listed).toMatchObject(app);
+      expect(rest).toEqual([]);
+      expect(JSON.stringify(listed)).not.toContain(tokens.access_token);
+
+      // Renewing keeps it one app, connected since the approval.
+      expect((await refresh(tokens.refresh_token)).status).toBe(200);
+      expect(await as(userId).connections.list()).toEqual([listed]);
+
+      const other = await signUp(`other-${Math.random()}@t.dev`);
+      expect(await as(other.userId).connections.list()).toEqual([]);
+    });
+
+    it("leaves out an app whose access ended by itself", async () => {
+      const past = new Date(Date.now() - 1000);
+      const expire = (userId: string) =>
+        db
+          .update(schema.oauthAccessToken)
+          .set({ accessTokenExpiresAt: past })
+          .where(eq(schema.oauthAccessToken.userId, userId));
+
+      // Without offline_access it can't renew; with it, it can.
+      const short = await connect("clerq:read");
+      expect(await as(short.userId).connections.list()).toHaveLength(1);
+      await expire(short.userId);
+      expect(await as(short.userId).connections.list()).toEqual([]);
+
+      const long = await connect(OFFLINE);
+      await expire(long.userId);
+      expect(await as(long.userId).connections.list()).toHaveLength(1);
+    });
+
+    it("disconnecting ends the access token and the refresh token, for this user only", async () => {
+      const mine = await connect(OFFLINE);
+      const theirs = await connect(OFFLINE);
+      expect(await mcpStatus(mine.tokens.access_token)).not.toBe(401);
+
+      await as(mine.userId).connections.disconnect({ clientId });
+      expect(await mcpStatus(mine.tokens.access_token)).toBe(401);
+      expect((await refresh(mine.tokens.refresh_token)).status).toBe(401);
+      expect(await as(mine.userId).connections.list()).toEqual([]);
+      const consents = await db.select().from(schema.oauthConsent);
+      expect(consents.map((row) => row.userId)).not.toContain(mine.userId);
+
+      expect(await mcpStatus(theirs.tokens.access_token)).not.toBe(401);
+      expect((await refresh(theirs.tokens.refresh_token)).status).toBe(200);
+      await expect(as(mine.userId).connections.disconnect({ clientId })).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+    });
+
+    it("an app or an API key can't manage connections", async () => {
+      const { userId, businessId } = await connect(OFFLINE);
+      for (const principal of [
+        { connection: { access: "write" as const } },
+        { apiKey: { id: "k", businessId, scope: "write" as const } },
+      ]) {
+        const caller = createClerqCaller(mcpContextForUser(userId, new Headers(), principal));
+        await expect(caller.connections.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(caller.connections.disconnect({ clientId })).rejects.toMatchObject({
+          code: "FORBIDDEN",
+        });
+      }
+    });
+
+    it("a refresh token works once, also when it is used twice at the same time", async () => {
+      const { tokens, userId } = await connect(OFFLINE);
+      const renewed = await refresh(tokens.refresh_token);
+      expect(renewed.status).toBe(200);
+      const next = (await renewed.json()) as { access_token: string; refresh_token: string };
+      expect((await refresh(tokens.refresh_token)).status).toBe(401);
+      expect(await mcpStatus(next.access_token)).not.toBe(401);
+
+      const both = await Promise.all([refresh(next.refresh_token), refresh(next.refresh_token)]);
+      expect(both.map((res) => res.status).sort()).toEqual([200, 401]);
+      const left = await db
+        .select()
+        .from(schema.oauthAccessToken)
+        .where(eq(schema.oauthAccessToken.userId, userId));
+      expect(left).toHaveLength(1);
+    });
+
+    it("a renewal sent as a form, as most apps do, retires the token too", async () => {
+      const { tokens } = await connect(OFFLINE);
+      const send = () =>
+        getAuth().handler(
+          new Request(`${BASE}/api/auth/mcp/token`, {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              grant_type: "refresh_token",
+              refresh_token: tokens.refresh_token ?? "",
+              client_id: clientId,
+            }),
+          }),
+        );
+      expect((await send()).status).toBe(200);
+      expect((await send()).status).toBe(401);
+    });
+
+    it("the token row is not readable over HTTP", async () => {
+      const { tokens } = await connect(OFFLINE);
+      for (const path of ["/mcp/get-session", "/mcp/get-session/", "/mcp//get-session"]) {
+        const res = await getAuth().handler(
+          new Request(`${BASE}/api/auth${path}`, {
+            headers: { authorization: `Bearer ${tokens.access_token}` },
+          }),
+        );
+        expect(res.status, path).toBe(404);
+        expect(await res.text()).not.toContain(tokens.refresh_token);
+      }
+    });
   });
 
   it("announces the scopes to connecting apps", async () => {

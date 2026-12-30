@@ -98,7 +98,7 @@ export function ConnectAiPanel({ mcpUrl }: { mcpUrl: string }) {
           <p className="text-sm text-muted-foreground">
             You never paste a password or token. Your assistant connects over
             OAuth and Clerq shows you a consent screen to approve first; you can
-            revoke it any time.
+            disconnect it any time under Connected apps.
           </p>
         </CardContent>
       </Card>

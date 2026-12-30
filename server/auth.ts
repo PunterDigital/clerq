@@ -6,6 +6,7 @@ import { mcp } from "better-auth/plugins";
 import { getDb, schema } from "@/db";
 import { isAllowedRedirectUri } from "@/lib/oauth-redirect";
 import { CLERQ_SCOPES } from "@/lib/oauth-scopes";
+import { retireRefreshToken } from "@/server/mcp/connections";
 
 // Better Auth's MCP authorize endpoint only shows the consent page when the
 // request itself asks for it (prompt=consent). Without it, a signed-in user
@@ -42,6 +43,23 @@ export const guardMcpOAuth = createAuthMiddleware(async (ctx) => {
   return { context: { query: { ...ctx.query, prompt: "consent" } } };
 });
 
+// A refresh token works once (#7251). The plugin leaves the used one valid, so a
+// copy of it would keep working next to the app's own.
+export const retireUsedRefreshToken = createAuthMiddleware(async (ctx) => {
+  if (ctx.path !== "/mcp/token") return;
+  const body: Record<string, unknown> =
+    ctx.body instanceof FormData ? Object.fromEntries(ctx.body) : (ctx.body ?? {});
+  const issued = (ctx.context.returned as { access_token?: unknown } | undefined)?.access_token;
+  // No access token: the plugin refused the request.
+  if (body.grant_type !== "refresh_token" || typeof issued !== "string") return;
+  if (!(await retireRefreshToken(getDb(), String(body.refresh_token), issued))) {
+    throw new APIError("UNAUTHORIZED", {
+      error: "invalid_grant",
+      error_description: "invalid refresh token",
+    });
+  }
+});
+
 // The plugin accepts extra scopes on authorize, but announces only its own
 // unless told, and its two metadata documents read that from different places:
 // the protected resource from oidcConfig.metadata, the authorization server from
@@ -75,7 +93,11 @@ function createAuth() {
     emailAndPassword: {
       enabled: true,
     },
-    hooks: { before: guardMcpOAuth },
+    hooks: { before: guardMcpOAuth, after: retireUsedRefreshToken },
+    // Over HTTP this answers the whole token row, refresh token included, to
+    // whoever holds an access token (#7251). withMcpAuth calls it in-process,
+    // which this doesn't touch.
+    disabledPaths: ["/mcp/get-session"],
     plugins: [
       // Turns this instance into an OAuth 2.1 authorization server for the
       // MCP integration: discovery, dynamic client registration, the consent

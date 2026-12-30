@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 
+import { caller } from "@/server/trpc/server";
+
 import { ConnectAiPanel } from "./connect-ai-panel";
+import { ConnectedApps } from "./connected-apps";
 
 export const metadata: Metadata = {
   title: "Connect to AI - Clerq",
@@ -23,5 +26,12 @@ export default async function ConnectAiPage() {
       : "https");
   const mcpUrl = `${proto}://${host}/api/mcp`;
 
-  return <ConnectAiPanel mcpUrl={mcpUrl} />;
+  const apps = await caller.connections.list();
+
+  return (
+    <div className="flex flex-col gap-6">
+      <ConnectedApps apps={apps} />
+      <ConnectAiPanel mcpUrl={mcpUrl} />
+    </div>
+  );
 }
