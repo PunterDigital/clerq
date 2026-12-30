@@ -21,21 +21,54 @@ import {
 // pending authorization.
 const CONSENT_ENDPOINT = "/api/auth/oauth2/consent";
 
-function humaniseScope(scope: string): string {
-  return scope
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .map((s) => s.replace(/[_:]/g, " "))
-    .join(", ");
+// What approving really gives the app: everything the user may do or see
+// themselves, whatever identity scopes it also asked for (#7240).
+function AccessSummary({ request }: { request: ConsentRequest }) {
+  const identity = [
+    ...(request.sharesProfile ? ["name"] : []),
+    ...(request.sharesEmail ? ["email address"] : []),
+  ];
+  return (
+    <div
+      className="rounded-md border border-border bg-muted/40 p-3 text-sm text-muted-foreground"
+      data-testid="consent-access"
+    >
+      {request.access === "write" ? (
+        <>
+          <p className="mb-1 font-medium text-foreground">
+            It gets full access to your business
+          </p>
+          <p>
+            It can see, change and delete what you can: clients, projects,
+            time, invoices, expenses, bank details and your team.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="mb-1 font-medium text-foreground">
+            It can see your whole business, but not change it
+          </p>
+          <p>
+            It can read what you can: clients, projects, time, invoices,
+            expenses, bank details and your team.
+          </p>
+        </>
+      )}
+      <p className="mt-2">
+        If you switch to another business, it can use that one too.
+      </p>
+      {identity.length > 0 ? (
+        <p className="mt-2">It also gets your {identity.join(" and ")}.</p>
+      ) : null}
+    </div>
+  );
 }
 
 export function ConsentForm({
   request,
-  scope,
   consentCode,
 }: {
   request: ConsentRequest | null;
-  scope: string | null;
   consentCode: string | null;
 }) {
   const [pending, setPending] = useState<"accept" | "deny" | null>(null);
@@ -99,21 +132,11 @@ export function ConsentForm({
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {scope ? (
-          <div className="rounded-md border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
-            <p className="mb-1 font-medium text-foreground">It will be able to:</p>
-            <p>{humaniseScope(scope)}</p>
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            It will be able to read and manage your clients, projects, time and
-            invoices.
-          </p>
-        )}
+        <AccessSummary request={request} />
         <p className="text-sm text-muted-foreground" data-testid="consent-redirect">
           After you authorize, you go back to{" "}
-          <span className="font-medium text-foreground">
-            {request.redirectHost}
+          <span className="break-words font-medium text-foreground">
+            {request.redirectTarget}
           </span>
           . Only authorize it if you started connecting this app yourself.
         </p>

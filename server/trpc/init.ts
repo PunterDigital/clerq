@@ -10,6 +10,7 @@ import {
   isPlatformAdmin,
   type Suspension,
 } from "@/modules/platform/service";
+import type { ConnectionAccess } from "@/lib/oauth-scopes";
 import type { ActiveImpersonation } from "@/modules/platform/impersonation";
 import type { Session } from "@/server/auth";
 import {
@@ -39,6 +40,9 @@ export type TRPCContext = {
   headers: Headers;
   session: Session | null;
   apiKey?: ApiKeyPrincipal;
+  // Set when the request came from an AI app connected over OAuth (MCP): what
+  // the user approved for it (lib/oauth-scopes.ts).
+  connection?: { access: ConnectionAccess };
   // Set while a platform admin is viewing the app as session.user (see
   // modules/platform/impersonation.ts). Every mutation is refused then.
   impersonation?: ActiveImpersonation;
@@ -54,6 +58,13 @@ export type AuthLoaders = {
   activeMembership: (userId: string) => Promise<ActiveMembership | null>;
   businessSuspension: (businessId: string) => Promise<Suspension | null>;
 };
+
+// Whether this caller may only look: a read-only API key, or an AI app that was
+// approved for reading. Queries that hand out or record something check it too
+// (invitation links, "sent as an e-invoice").
+export function isReadOnlyCaller(ctx: Pick<TRPCContext, "apiKey" | "connection">): boolean {
+  return ctx.apiKey?.scope === "read" || ctx.connection?.access === "read";
+}
 
 const databaseLoaders: AuthLoaders = {
   userSuspension: (userId) => getUserSuspension(getDb(), userId),
@@ -137,10 +148,10 @@ const sessionProcedure = publicProcedure.use(async ({ ctx, next, type }) => {
       message: "Read-only while viewing as another user",
     });
   }
-  if (ctx.apiKey?.scope === "read" && type !== "query") {
+  if (isReadOnlyCaller(ctx) && type !== "query") {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: "This API key is read-only",
+      message: ctx.apiKey ? "This API key is read-only" : "This connection is read-only",
     });
   }
   return next({ ctx: { ...ctx, session: ctx.session } });

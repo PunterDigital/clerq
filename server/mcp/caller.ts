@@ -4,6 +4,7 @@ import {
   type TRPCContext,
 } from "@/server/trpc/init";
 import { appRouter } from "@/server/trpc/routers/_app";
+import type { ConnectionAccess } from "@/lib/oauth-scopes";
 import type { Session } from "@/server/auth";
 
 // The MCP tools run entirely through the tRPC caller, so every business rule,
@@ -17,15 +18,16 @@ export type ClerqCaller = ReturnType<typeof createClerqCaller>;
 // businessProcedure derives business_id from ctx.session.user.id, so a minimal
 // session carrying the user id is all the procedures need; the rest of the
 // Better Auth session object is never read server-side. With an API key the
-// caller is pinned to the key's business and scope (see trpc/init.ts).
+// caller is pinned to the key's business and scope; an OAuth connection carries
+// the access its user approved (see trpc/init.ts).
 export function mcpContextForUser(
   userId: string,
   headers: Headers,
-  apiKey?: ApiKeyPrincipal,
+  principal: { apiKey?: ApiKeyPrincipal; connection?: { access: ConnectionAccess } } = {},
 ): TRPCContext {
   const session = {
     user: { id: userId },
     session: {},
   } as unknown as Session;
-  return apiKey ? { headers, session, apiKey } : { headers, session };
+  return { headers, session, ...principal };
 }

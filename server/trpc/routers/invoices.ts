@@ -47,7 +47,7 @@ import {
 
 import { mayRecordEinvoiceSent } from "@/server/download-access";
 
-import { createTRPCRouter, permissionProcedure } from "../init";
+import { createTRPCRouter, isReadOnlyCaller, permissionProcedure } from "../init";
 
 function found<T>(row: T | null): T {
   if (!row) {
@@ -190,7 +190,7 @@ export const invoicesRouter = createTRPCRouter({
         markSent: mayRecordEinvoiceSent({
           permissions: ctx.permissions,
           impersonating: Boolean(ctx.impersonation),
-          readOnlyKey: ctx.apiKey?.scope === "read",
+          readOnlyKey: isReadOnlyCaller(ctx),
         }),
       };
     }),
@@ -219,7 +219,7 @@ export const invoicesRouter = createTRPCRouter({
         mayRecordEinvoiceSent({
           permissions: ctx.permissions,
           impersonating: Boolean(ctx.impersonation),
-          readOnlyKey: ctx.apiKey?.scope === "read",
+          readOnlyKey: isReadOnlyCaller(ctx),
         })
       ) {
         await recordEinvoiceSent(getDb(), ctx.businessId, input.invoiceId);

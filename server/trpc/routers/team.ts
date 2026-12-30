@@ -36,6 +36,7 @@ import { getMembershipIn } from "@/server/membership";
 import {
   authedProcedure,
   createTRPCRouter,
+  isReadOnlyCaller,
   permissionProcedure,
   publicProcedure,
 } from "../init";
@@ -187,10 +188,10 @@ export const teamRouter = createTRPCRouter({
       .map((role) => role.id);
 
     // The link in an invitation joins with its role, so only someone who could
-    // hand out that role gets it (#7195). A read-only API key and a platform
+    // hand out that role gets it (#7195). A read-only API key or AI app and a platform
     // admin viewing as this user may look, never hold a way in.
     const assignable = assignableRoles(ctx.businessRole, ctx.permissions);
-    const readOnlyViewer = Boolean(ctx.impersonation) || ctx.apiKey?.scope === "read";
+    const readOnlyViewer = Boolean(ctx.impersonation) || isReadOnlyCaller(ctx);
     const tokens = await getInvitationTokens(
       getDb(),
       ctx.businessId,

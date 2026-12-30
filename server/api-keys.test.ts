@@ -60,7 +60,7 @@ function keyCaller(
   key: { id: string; businessId: string; scope: "read" | "write" },
   userId = "alice",
 ) {
-  return createClerqCaller(mcpContextForUser(userId, new Headers(), key));
+  return createClerqCaller(mcpContextForUser(userId, new Headers(), { apiKey: key }));
 }
 
 function get(path: string, key?: string): Request {

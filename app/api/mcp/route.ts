@@ -2,6 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { withMcpAuth } from "better-auth/plugins";
 
 import { getDb } from "@/db";
+import { accessForScopes } from "@/lib/oauth-scopes";
 import { bearerToken, looksLikeApiKey, verifyApiKey } from "@/server/api-keys";
 import { takeRateLimit } from "@/server/api/v1";
 import { getAuth } from "@/server/auth";
@@ -56,9 +57,7 @@ async function handle(req: Request): Promise<Response> {
       req,
       createClerqCaller(
         mcpContextForUser(key.userId, req.headers, {
-          id: key.id,
-          businessId: key.businessId,
-          scope: key.scope,
+          apiKey: { id: key.id, businessId: key.businessId, scope: key.scope },
         }),
       ),
       key.businessId,
@@ -79,7 +78,11 @@ async function handle(req: Request): Promise<Response> {
 
     return serve(
       request,
-      createClerqCaller(mcpContextForUser(session.userId, request.headers)),
+      createClerqCaller(
+        mcpContextForUser(session.userId, request.headers, {
+          connection: { access: accessForScopes(session.scopes?.split(" ") ?? []) },
+        }),
+      ),
       membership.businessId,
     );
   })(req);
