@@ -7,7 +7,7 @@
 // information is meant to appear, for the one-record-at-a-time moderation
 // views.
 
-import { asc, count, desc, eq, ilike, inArray, or, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sum } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "@/db";
@@ -88,6 +88,20 @@ export async function grantPlatformAdmin(
   return { ok: true };
 }
 
+// What an account loses together with its admin role, or when it is
+// suspended: every "viewing as" it has open, and all its sessions, so a
+// stolen or still open browser stops working at once (#7259). Lives here and
+// not in impersonation.ts, which imports from this file.
+async function endAccess(tx: Pick<Db, "update" | "delete">, userId: string): Promise<void> {
+  await tx
+    .update(schema.impersonation)
+    .set({ endedAt: new Date() })
+    .where(
+      and(eq(schema.impersonation.adminUserId, userId), isNull(schema.impersonation.endedAt)),
+    );
+  await tx.delete(schema.session).where(eq(schema.session.userId, userId));
+}
+
 type RevokeResult =
   | { ok: true }
   | { ok: false; reason: "not_admin" | "last_admin" };
@@ -111,6 +125,7 @@ export async function revokePlatformAdmin(
     await tx
       .delete(schema.platformAdmin)
       .where(eq(schema.platformAdmin.userId, targetUserId));
+    await endAccess(tx, targetUserId);
     return { ok: true };
   });
 }
@@ -169,18 +184,21 @@ export async function suspendUser(
     .where(eq(schema.user.id, targetUserId));
   if (!target) return { ok: false, reason: "not_found" };
 
-  await db
-    .insert(schema.userSuspension)
-    .values({
-      userId: targetUserId,
-      suspendedAt: new Date(),
-      reason: reason ?? null,
-      suspendedByUserId: actorUserId,
-    })
-    .onConflictDoUpdate({
-      target: schema.userSuspension.userId,
-      set: { suspendedAt: new Date(), reason: reason ?? null, suspendedByUserId: actorUserId },
-    });
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(schema.userSuspension)
+      .values({
+        userId: targetUserId,
+        suspendedAt: new Date(),
+        reason: reason ?? null,
+        suspendedByUserId: actorUserId,
+      })
+      .onConflictDoUpdate({
+        target: schema.userSuspension.userId,
+        set: { suspendedAt: new Date(), reason: reason ?? null, suspendedByUserId: actorUserId },
+      });
+    await endAccess(tx, targetUserId);
+  });
   return { ok: true };
 }
 

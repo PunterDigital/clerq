@@ -256,6 +256,28 @@ describe("browser download routes (#5583 item 2)", () => {
   }, 30_000);
 });
 
+describe("bulk receipt download (#7259)", () => {
+  async function getReceipts() {
+    const { GET } = await import("@/app/api/expenses/receipts/route");
+    return GET(
+      new Request(
+        "http://localhost/api/expenses/receipts?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z",
+      ),
+    );
+  }
+
+  it("is refused while an admin views as the user, and open to the user", async () => {
+    signedIn = sessionFor("olive", true);
+    const refused = await getReceipts();
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain("viewing as another user");
+
+    // Past the gate: Olive simply has no receipts in January.
+    signedIn = sessionFor("olive");
+    expect((await getReceipts()).status).toBe(404);
+  }, 30_000);
+});
+
 describe("marking an invoice sent as an e-invoice (#5583 item 3)", () => {
   it("XML route: a viewer or an impersonating admin downloads without marking", async () => {
     signedIn = sessionFor("vera");

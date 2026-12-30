@@ -1,9 +1,11 @@
 import { PGlite } from "@electric-sql/pglite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { schema, setTestDb, type Db } from "@/db";
 import { createTestDatabase } from "@/db/testing";
 import type { Session } from "@/server/auth";
+import { reactivateUser, revokePlatformAdmin, suspendUser } from "@/modules/platform/service";
 import { applyImpersonation } from "@/server/session";
 
 import { createCallerFactory, type TRPCContext } from "../init";
@@ -135,6 +137,91 @@ describe("support impersonation", () => {
     });
     const clientRows = await db.select().from(schema.client);
     expect(clientRows.map((c) => c.name)).toEqual(["Carla's Client"]);
+  });
+
+  // #7259: losing the role or being suspended ends it, not only the hour.
+  describe("when the admin loses access", () => {
+    const openRows = async () =>
+      (await db.select().from(schema.impersonation)).filter((row) => row.endedAt === null);
+
+    beforeEach(async () => {
+      await db.delete(schema.impersonation);
+      await db.delete(schema.userSuspension);
+      await db.delete(schema.session);
+      await db.delete(schema.platformAdmin);
+      await db
+        .insert(schema.user)
+        .values({ id: "boss", name: "Boss", email: "boss@test.dev" })
+        .onConflictDoNothing();
+      await db.insert(schema.platformAdmin).values([{ userId: "admin" }, { userId: "boss" }]);
+      await db.insert(schema.session).values(
+        ["admin", "boss"].map((userId) => ({
+          id: `${userId}-session-1`,
+          userId,
+          token: `${userId}-token`,
+          expiresAt: new Date(Date.now() + 3_600_000),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        })),
+      );
+      await (await adminCaller()).admin.startImpersonation({ userId: "customer", reason: "x" });
+      expect((await adminRequestCtx()).session?.user.id).toBe("customer");
+    });
+
+    afterAll(async () => {
+      await db.delete(schema.impersonation);
+      await db.delete(schema.userSuspension);
+      await db.insert(schema.platformAdmin).values({ userId: "admin" }).onConflictDoNothing();
+    });
+
+    it("revoking the role ends it and signs that person out, nobody else", async () => {
+      expect(await revokePlatformAdmin(db, "admin")).toEqual({ ok: true });
+
+      expect(await openRows()).toEqual([]);
+      const sessions = await db.select().from(schema.session);
+      expect(sessions.map((s) => s.userId)).toEqual(["boss"]);
+      expect((await adminRequestCtx()).session?.user.id).toBe("admin");
+    });
+
+    it("suspending the admin ends it for good, also after a reactivation", async () => {
+      expect(await suspendUser(db, "admin", "boss", "left")).toEqual({ ok: true });
+
+      expect(await openRows()).toEqual([]);
+      const sessions = await db.select().from(schema.session);
+      expect(sessions.map((s) => s.userId)).toEqual(["boss"]);
+      await reactivateUser(db, "admin");
+      expect((await adminRequestCtx()).impersonation).toBeUndefined();
+    });
+
+    it("a refused revocation or suspension leaves everything as it was", async () => {
+      await db.delete(schema.platformAdmin).where(eq(schema.platformAdmin.userId, "boss"));
+      expect(await revokePlatformAdmin(db, "admin")).toMatchObject({ reason: "last_admin" });
+      expect(await suspendUser(db, "admin", "admin")).toMatchObject({
+        reason: "cannot_suspend_self",
+      });
+
+      expect(await openRows()).toHaveLength(1);
+      expect(await db.select().from(schema.session)).toHaveLength(2);
+      expect((await adminRequestCtx()).session?.user.id).toBe("customer");
+    });
+
+    // The check in applyImpersonation itself: a row that is still open, for
+    // example one that started at the same moment as the revocation.
+    it("an open row counts for nothing without the role", async () => {
+      await db.delete(schema.platformAdmin).where(eq(schema.platformAdmin.userId, "admin"));
+      const ctx = await adminRequestCtx();
+      expect(ctx.session?.user.id).toBe("admin");
+      expect(ctx.impersonation).toBeUndefined();
+    });
+
+    it("an open row counts for nothing while the admin is suspended", async () => {
+      await db
+        .insert(schema.userSuspension)
+        .values({ userId: "admin", suspendedAt: new Date() });
+      const ctx = await adminRequestCtx();
+      expect(ctx.session?.user.id).toBe("admin");
+      expect(ctx.impersonation).toBeUndefined();
+    });
   });
 
   it("ignores an impersonation row whose admin doesn't own the session", async () => {
