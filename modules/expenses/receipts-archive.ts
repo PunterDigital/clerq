@@ -1,5 +1,6 @@
 import { zipSync, type Zippable } from "fflate";
 
+import { detectFileType, FILE_EXTENSION, type KnownFileType } from "@/lib/file-type";
 import { minorToMajor } from "@/modules/billing/currency";
 
 // Builds the "all receipts for a period" zip: one file per receipt plus a
@@ -19,12 +20,6 @@ export type ReceiptRow = {
   receiptDataUrl: string | null;
   receiptFilename: string | null;
   receiptMimeType: string | null;
-};
-
-const EXTENSION_BY_MIME: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "application/pdf": "pdf",
 };
 
 function isoDate(date: Date): string {
@@ -51,10 +46,9 @@ export function receiptEntryName(
   row: ReceiptRow,
   taken: Set<string>,
 ): string {
-  const ext =
-    EXTENSION_BY_MIME[row.receiptMimeType ?? ""] ??
-    row.receiptFilename?.match(/\.([A-Za-z0-9]{1,5})$/)?.[1]?.toLowerCase() ??
-    "bin";
+  // The caller reads the type from the file itself; a file that is none of
+  // the three doesn't get to keep its own extension (#7276).
+  const ext = FILE_EXTENSION[row.receiptMimeType as KnownFileType] ?? "bin";
   const stem =
     sanitizeStem(row.receiptFilename ?? "") ||
     sanitizeStem(row.description) ||
@@ -135,7 +129,10 @@ export function buildReceiptsArchive(rows: ReceiptRow[]): Uint8Array {
     if (!row.receiptDataUrl) continue;
     const bytes = receiptBytes(row.receiptDataUrl);
     if (!bytes) continue;
-    const name = receiptEntryName(row, taken);
+    const name = receiptEntryName(
+      { ...row, receiptMimeType: detectFileType(bytes) },
+      taken,
+    );
     entries.push({ row, name });
     // PNG/JPEG/PDF payloads are already compressed - store them as-is
     // instead of burning CPU deflating bytes that won't shrink.

@@ -189,6 +189,16 @@ describe("business settings MCP tools", () => {
     expect(uk.isError).toBe(true);
   });
 
+  it("updateBranding checks a new logo and leaves a stored one alone (#7276)", async () => {
+    const caller = createClerqCaller(mcpContextForUser("olive", new Headers()));
+    const save = (logoDataUrl: string | null) =>
+      caller.business.updateBranding({ logoDataUrl, brandColor: "#228E80", footerNote: "Thanks!" });
+    const fake = `data:image/png;base64,${Buffer.from("not a picture").toString("base64")}`;
+    await expect(save(fake)).rejects.toThrow(/PNG or JPEG/);
+    // LOGO is only a PNG's first bytes, from before the check: still kept.
+    expect((await save(LOGO)).branding).toMatchObject({ logoDataUrl: LOGO });
+  });
+
   it("update_branding keeps the logo and fields left out", async () => {
     const client = await connect("olive");
     const res = await call(client, "update_branding", { footerNote: "Payment within 14 days." });

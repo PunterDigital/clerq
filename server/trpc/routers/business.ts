@@ -17,6 +17,7 @@ import {
   peppolIdSchema,
 } from "@/lib/einvoice-codes";
 import { getUserBusinesses, setActiveBusiness } from "@/server/membership";
+import { cleanLogo, NEW_LOGO_LIMITS } from "@/server/pdf/logo-image";
 import {
   authedProcedure,
   businessProcedure,
@@ -354,8 +355,17 @@ export const businessRouter = createTRPCRouter({
         .from(schema.business)
         .where(eq(schema.business.id, ctx.businessId));
       const branding: Branding = { ...((current?.branding ?? {}) as Branding) };
-      if (input.logoDataUrl) branding.logoDataUrl = input.logoDataUrl;
-      else delete branding.logoDataUrl;
+      if (!input.logoDataUrl) {
+        delete branding.logoDataUrl;
+      } else if (input.logoDataUrl !== branding.logoDataUrl) {
+        // The form and MCP send the stored logo back with every save, so an
+        // unchanged one passes; the PDF checks it again before it is drawn.
+        const logo = cleanLogo(input.logoDataUrl, NEW_LOGO_LIMITS);
+        if (!logo.ok) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: logo.message });
+        }
+        branding.logoDataUrl = logo.dataUrl;
+      }
       if (input.brandColor) branding.brandColor = input.brandColor;
       else delete branding.brandColor;
       if (input.footerNote) branding.footerNote = input.footerNote;

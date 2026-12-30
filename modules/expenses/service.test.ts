@@ -10,6 +10,7 @@ import {
   getExpense,
   listExpenseReceipts,
   listExpenses,
+  receiptSchema,
   setExpenseStatus,
   updateExpense,
 } from "./service";
@@ -37,6 +38,29 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await pglite.close();
+});
+
+describe("receiptSchema", () => {
+  const receipt = (type: string, content: string | Buffer, mimeType = type) => ({
+    dataUrl: `data:${type};base64,${Buffer.from(content as string).toString("base64")}`,
+    filename: "receipt",
+    mimeType,
+  });
+  const ok = (value: unknown) => receiptSchema.safeParse(value).success;
+
+  it("takes a real PNG, JPEG or PDF", () => {
+    expect(ok({ dataUrl: PNG, filename: "a.png", mimeType: "image/png" })).toBe(true);
+    expect(ok(receipt("image/jpeg", Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16])))).toBe(true);
+    expect(ok(receipt("application/pdf", "%PDF-1.7\n" + "x".repeat(5000)))).toBe(true);
+    // Some scanners put a few bytes before the header.
+    expect(ok(receipt("application/pdf", "\n\n%PDF-1.4"))).toBe(true);
+  });
+
+  it("refuses a file that isn't what it says (#7276)", () => {
+    expect(ok(receipt("application/pdf", "<html>"))).toBe(false);
+    expect(ok(receipt("image/png", "%PDF-1.7"))).toBe(false);
+    expect(ok({ dataUrl: PNG, filename: "a.pdf", mimeType: "application/pdf" })).toBe(false);
+  });
 });
 
 describe("expenses service (integration)", () => {

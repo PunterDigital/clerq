@@ -20,6 +20,34 @@ const DEFAULT_BRAND_COLOR = "#228E80";
 // Mirrors the server cap (~1MB source image); checked here so we can give a
 // friendly message before encoding rather than after a failed mutation.
 const MAX_LOGO_BYTES = 1_000_000;
+// The server refuses a logo with a longer side (server/pdf/logo-image.ts), so
+// a larger one is made smaller here. It is printed far smaller than this.
+const MAX_LOGO_SIDE = 2000;
+
+async function readLogo(file: File): Promise<string> {
+  const image = await createImageBitmap(file);
+  try {
+    const scale = MAX_LOGO_SIDE / Math.max(image.width, image.height);
+    if (scale < 1) {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("no canvas");
+      context.imageSmoothingQuality = "high";
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL(file.type, 0.92);
+    }
+  } finally {
+    image.close();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
 
 export function BrandingForm({
   businessName,
@@ -61,10 +89,9 @@ export function BrandingForm({
       setLogoError("Logo is too large - keep it under ~1MB");
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => setLogoDataUrl(reader.result as string);
-    reader.onerror = () => setLogoError("Could not read that file");
-    reader.readAsDataURL(file);
+    readLogo(file).then(setLogoDataUrl, () =>
+      setLogoError("Could not read that file"),
+    );
   }
 
   const validHex = /^#[0-9a-fA-F]{6}$/.test(brandColor);
