@@ -343,9 +343,7 @@ export function apiRoute<P extends object = object>(handler: Handler<P>) {
 
     const caller = createClerqCaller(
       mcpContextForUser(key.userId, req.headers, {
-        id: key.id,
-        businessId: key.businessId,
-        scope: key.scope,
+        apiKey: { id: key.id, businessId: key.businessId, scope: key.scope },
       }),
     );
     try {

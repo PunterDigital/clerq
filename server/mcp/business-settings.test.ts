@@ -25,7 +25,7 @@ async function connect(
   userId: string,
   apiKey?: { id: string; businessId: string; scope: "read" | "write" },
 ) {
-  const caller = createClerqCaller(mcpContextForUser(userId, new Headers(), apiKey));
+  const caller = createClerqCaller(mcpContextForUser(userId, new Headers(), { apiKey }));
   const server = createClerqMcpServer({
     caller,
     businessId: bizId,

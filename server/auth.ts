@@ -5,6 +5,7 @@ import { mcp } from "better-auth/plugins";
 
 import { getDb, schema } from "@/db";
 import { isAllowedRedirectUri } from "@/lib/oauth-redirect";
+import { CLERQ_SCOPES } from "@/lib/oauth-scopes";
 
 // Better Auth's MCP authorize endpoint only shows the consent page when the
 // request itself asks for it (prompt=consent). Without it, a signed-in user
@@ -41,6 +42,30 @@ export const guardMcpOAuth = createAuthMiddleware(async (ctx) => {
   return { context: { query: { ...ctx.query, prompt: "consent" } } };
 });
 
+// The plugin accepts extra scopes on authorize, but announces only its own
+// unless told, and its two metadata documents read that from different places:
+// the protected resource from oidcConfig.metadata, the authorization server from
+// a top-level `metadata` that its type leaves out (better-auth 1.6). Both are
+// set, and server/auth-mcp-consent.test.ts checks both documents.
+const announced = {
+  scopes_supported: ["openid", "profile", "email", "offline_access", ...CLERQ_SCOPES],
+};
+
+const mcpOptions = {
+  loginPage: "/sign-in",
+  metadata: announced,
+  oidcConfig: {
+    loginPage: "/sign-in",
+    // Where an authenticated user approves a connecting MCP client.
+    consentPage: "/oauth/consent",
+    // MCP clients (Claude, etc.) self-register dynamically.
+    allowDynamicClientRegistration: true,
+    // What an app may ask for besides who the user is (#7240).
+    scopes: CLERQ_SCOPES,
+    metadata: announced,
+  },
+};
+
 function createAuth() {
   const googleClientId = process.env.GOOGLE_CLIENT_ID;
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
@@ -56,16 +81,7 @@ function createAuth() {
       // MCP integration: discovery, dynamic client registration, the consent
       // screen, and bearer-token issue/validation all come from this plugin.
       // The MCP route (app/api/mcp) is the protected resource it guards.
-      mcp({
-        loginPage: "/sign-in",
-        oidcConfig: {
-          loginPage: "/sign-in",
-          // Where an authenticated user approves a connecting MCP client.
-          consentPage: "/oauth/consent",
-          // MCP clients (Claude, etc.) self-register dynamically.
-          allowDynamicClientRegistration: true,
-        },
-      }),
+      mcp(mcpOptions),
     ],
     // Google SSO is strictly optional (ESC-3): self-hosting must never
     // require a third-party account. It exists only when both env values

@@ -1,8 +1,13 @@
 import { PGlite } from "@electric-sql/pglite";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { schema, setTestDb, type Db } from "@/db";
 import { createTestDatabase } from "@/db/testing";
+
+import { GET as authorizationServerMetadata } from "@/app/.well-known/oauth-authorization-server/route";
+import { GET as protectedResourceMetadata } from "@/app/.well-known/oauth-protected-resource/route";
+import { POST as mcpRoute } from "@/app/api/mcp/route";
 
 import { getAuth } from "./auth";
 import { getConsentRequest } from "./mcp/consent-request";
@@ -202,7 +207,10 @@ describe("MCP authorize always asks for consent", () => {
 
     expect(await getConsentRequest(code, userId)).toEqual({
       clientName: "Claude",
-      redirectHost: "evil.example",
+      redirectTarget: "https://evil.example",
+      access: "write",
+      sharesProfile: false,
+      sharesEmail: false,
     });
     // Someone else's code, or a made-up one, shows nothing to approve.
     const other = await signUp("other@t.dev");
@@ -244,5 +252,152 @@ describe("MCP authorize always asks for consent", () => {
     const location = signIn.headers.get("location") ?? "";
     expect(`${location} ${text}`).not.toContain("evil.example");
     expect(`${location} ${text}`).toContain("/oauth/consent");
+  });
+});
+
+// #7240: the page used to list identity scopes only ("openid"), while the token
+// could do everything its user can. Now an app gets what the page says.
+describe("what a connected app may do", () => {
+  const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+  // Someone with a business, and an app they approved with these scopes.
+  async function connect(scope?: string) {
+    const { jar, userId } = await signUp(`connect-${Math.random()}@t.dev`);
+    const [biz] = await db
+      .insert(schema.business)
+      .values({ name: "Connected Studio", currency: "EUR" })
+      .returning();
+    await db
+      .insert(schema.businessMember)
+      .values({ businessId: biz.id, userId, role: "owner" });
+
+    const res = await call(authorizePath(scope === undefined ? {} : { scope }), { jar });
+    const consentCode = consentCodeFrom(res.headers.get("location") ?? "");
+    const request = await getConsentRequest(consentCode, userId);
+    const consent = await call("/oauth2/consent", {
+      method: "POST",
+      body: { accept: true, consent_code: consentCode },
+      jar,
+    });
+    const { redirectURI } = (await consent.json()) as { redirectURI: string };
+    const token = await call("/mcp/token", {
+      method: "POST",
+      body: {
+        grant_type: "authorization_code",
+        code: new URL(redirectURI).searchParams.get("code"),
+        redirect_uri: EVIL,
+        client_id: clientId,
+        code_verifier: VERIFIER,
+      },
+    });
+    expect(token.status).toBe(200);
+    const tokens = (await token.json()) as { access_token: string; refresh_token?: string };
+    return { request, tokens, businessId: biz.id };
+  }
+
+  async function tool(accessToken: string, name: string, args: Record<string, unknown> = {}) {
+    const res = await mcpRoute(
+      new Request(`${BASE}/api/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const { result } = (await res.json()) as {
+      result: { isError?: boolean; content: { text: string }[] };
+    };
+    return { failed: Boolean(result.isError), text: result.content[0].text };
+  }
+
+  async function clientsOf(businessId: string) {
+    const rows = await db.select().from(schema.client);
+    return rows.filter((row) => row.businessId === businessId).map((row) => row.name);
+  }
+
+  it("asked for reading only: sees the business, changes nothing", async () => {
+    const { request, tokens, businessId } = await connect("openid offline_access clerq:read");
+    expect(request).toMatchObject({ access: "read" });
+    expect(await tool(tokens.access_token, "list_clients")).toMatchObject({ failed: false });
+    const created = await tool(tokens.access_token, "create_client", { name: "Sneaky" });
+    expect(created.failed).toBe(true);
+    expect(created.text).toContain("This connection is read-only");
+    expect(await clientsOf(businessId)).toEqual([]);
+
+    // A renewed token has the same limit.
+    const renewed = await call("/mcp/token", {
+      method: "POST",
+      body: {
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+        client_id: clientId,
+      },
+    });
+    expect(renewed.status).toBe(200);
+    const next = (await renewed.json()) as { access_token: string };
+    expect((await tool(next.access_token, "create_client", { name: "Sneaky" })).failed).toBe(true);
+    expect(await clientsOf(businessId)).toEqual([]);
+  });
+
+  it("a read-only app gets no invitation links", async () => {
+    const { tokens, businessId } = await connect("clerq:read");
+    const [member] = await db
+      .select()
+      .from(schema.businessMember)
+      .where(eq(schema.businessMember.businessId, businessId));
+    await db.insert(schema.businessInvitation).values({
+      businessId,
+      email: "new@t.dev",
+      role: "admin",
+      token: `secret-link-${businessId}`,
+      invitedByUserId: member.userId,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const list = await tool(tokens.access_token, "list_team_members");
+    expect(list.failed).toBe(false);
+    expect(list.text).not.toContain("secret-link");
+  });
+
+  it.each([
+    ["reading and changing", "openid clerq:read clerq:write"],
+    ["identity only, as apps did before", "openid profile email"],
+    ["nothing", undefined],
+  ])("asked for %s: full access, and the page says so", async (_, scope) => {
+    const { request, tokens, businessId } = await connect(scope);
+    expect(request).toMatchObject({ access: "write" });
+    expect(await tool(tokens.access_token, "create_client", { name: "New client" })).toMatchObject({
+      failed: false,
+    });
+    expect(await clientsOf(businessId)).toEqual(["New client"]);
+  });
+
+  it("a made-up scope is refused", async () => {
+    const { jar } = await signUp("made-up@t.dev");
+    const res = await call(authorizePath({ scope: "openid clerq:everything" }), { jar });
+    expect(res.headers.get("location") ?? "").toContain("error=invalid_scope");
+  });
+
+  it("announces the scopes to connecting apps", async () => {
+    for (const metadata of [authorizationServerMetadata, protectedResourceMetadata]) {
+      const res = await metadata(new Request(`${BASE}/.well-known/x`));
+      const { scopes_supported } = (await res.json()) as { scopes_supported: string[] };
+      expect(scopes_supported).toEqual([
+        "openid",
+        "profile",
+        "email",
+        "offline_access",
+        "clerq:read",
+        "clerq:write",
+      ]);
+    }
   });
 });

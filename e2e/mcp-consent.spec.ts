@@ -86,8 +86,10 @@ test("MCP connect: consent page first, code only after Authorize", async ({
 
   await expect(page).toHaveURL(/\/oauth\/consent\?/);
   await expect(page.getByText("E2E MCP client")).toBeVisible();
-  const host = new URL(callback).host;
-  await expect(page.getByTestId("consent-redirect")).toContainText(host);
+  await expect(page.getByTestId("consent-redirect")).toContainText(new URL(callback).origin);
+  // It names no scope, so it gets everything, and the page says that (#7240).
+  const access = page.getByTestId("consent-access");
+  await expect(access).toContainText("full access to your business");
 
   // A client_name in the link changes nothing: the name comes from the DB.
   const spoofed = new URL(page.url());
@@ -95,6 +97,21 @@ test("MCP connect: consent page first, code only after Authorize", async ({
   await page.goto(spoofed.toString());
   await expect(page.getByText("E2E MCP client")).toBeVisible();
   await expect(page.getByText("Claude", { exact: true })).toHaveCount(0);
+
+  // Nor does a scope in the link: what counts is saved with the request.
+  spoofed.searchParams.set("scope", "clerq:read");
+  await page.goto(spoofed.toString());
+  await expect(access).toContainText("full access to your business");
+
+  // An app that asks for reading only says so, and what it learns about you.
+  const readOnly = new URLSearchParams(authorize);
+  readOnly.set("scope", "openid profile email clerq:read");
+  await page.goto(`/api/auth/mcp/authorize?${readOnly.toString()}`);
+  await expect(access).toContainText("but not change it");
+  await expect(access).toContainText("your name and email address");
+
+  await page.goto(`/api/auth/mcp/authorize?${authorize.toString()}`);
+  await expect(access).toContainText("full access to your business");
 
   await page.getByRole("button", { name: "Authorize" }).click();
   await expect(page).toHaveURL(/\/e2e-oauth-callback\?/);

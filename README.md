@@ -83,7 +83,9 @@ app.
   per-business tenancy boundary are identical; an assistant never gets a side
   door into your data.
 - **OAuth 2.1 authorization** (via Better Auth) with a consent screen, so you
-  can connect a client without minting or pasting long-lived tokens.
+  can connect a client without minting or pasting long-lived tokens. A client
+  that asks for `clerq:read` only can look but not change anything; every other
+  client gets the full access the consent screen describes.
 - **Signed, short-lived invoice PDF links**, so an assistant can hand you a
   downloadable invoice without a browser login.
 - Served at `/api/mcp` inside the app, with nothing extra to deploy.
