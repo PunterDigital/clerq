@@ -6,7 +6,7 @@ import { createTestDatabase } from "@/db/testing";
 import type { Session } from "@/server/auth";
 import type { AppSession } from "@/server/session";
 
-import { decodeReceipt, receiptEtag, receiptResponse } from "./receipt-file";
+import { decodeReceipt, receiptDownloadName, receiptEtag, receiptResponse } from "./receipt-file";
 
 // The expense receipt route (#5693): the expense page no longer inlines the
 // base64 data URL, it loads the file from GET /api/expenses/[id]/receipt.
@@ -147,6 +147,27 @@ describe("receipt-file helpers", () => {
     const res = receiptResponse({ id: "x", dataUrl: svg, filename: "x.svg" });
     expect(res.headers.get("content-type")).toBe("application/octet-stream");
     expect(res.headers.get("content-disposition")).toMatch(/^attachment; /);
+  });
+
+  it("goes by the file's own bytes, not its label (#7276)", () => {
+    const label = (type: string, text: string) =>
+      `data:${type};base64,${Buffer.from(text).toString("base64")}`;
+    const html = receiptResponse({
+      id: "x",
+      dataUrl: label("application/pdf", "<html><script>1</script>"),
+      filename: "invoice.pdf",
+    });
+    expect(html.headers.get("content-type")).toBe("application/octet-stream");
+    expect(html.headers.get("content-disposition")).toMatch(/^attachment; filename="invoice\.pdf\.bin"/);
+    const pdf = receiptResponse({
+      id: "x",
+      dataUrl: label("image/png", "%PDF-1.7"),
+      filename: "scan.png",
+    });
+    expect(pdf.headers.get("content-type")).toBe("application/pdf");
+    expect(pdf.headers.get("content-disposition")).toMatch(/filename="scan\.png\.pdf"/);
+    expect(receiptDownloadName("Photo.JPEG", "image/jpeg")).toBe("Photo.JPEG");
+    expect(receiptDownloadName(null, "application/pdf")).toBe("receipt.pdf");
   });
 
   it("changes the ETag when the receipt changes", () => {

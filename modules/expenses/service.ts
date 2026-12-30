@@ -15,6 +15,7 @@ import { z } from "zod";
 
 import type { Db } from "@/db";
 import { schema } from "@/db";
+import { dataUrlMatchesContent } from "@/lib/file-type";
 import { likeContains } from "@/lib/search";
 
 import { setExpenseTags, tagIdsSchema, tagsForExpenses } from "./tags";
@@ -39,7 +40,14 @@ export const receiptSchema = z.object({
     .max(RECEIPT_MAX_BYTES, "Receipt is too large - keep it under ~1.5MB"),
   filename: z.string().trim().min(1).max(255),
   mimeType: z.enum(["image/png", "image/jpeg", "application/pdf"]),
-});
+})
+  // The type is checked against the file itself, not only its label (#7276).
+  .refine(
+    (receipt) =>
+      receipt.dataUrl.startsWith(`data:${receipt.mimeType};`) &&
+      dataUrlMatchesContent(receipt.dataUrl),
+    { path: ["dataUrl"], message: "That file isn't a real PNG, JPEG or PDF" },
+  );
 
 export const expenseInputSchema = z.object({
   description: z.string().trim().min(1).max(500),

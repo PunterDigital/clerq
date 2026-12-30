@@ -23,6 +23,7 @@ import {
 
 import type { InvoicePdfData } from "@/modules/billing/pdf-data";
 
+import { cleanLogo, STORED_LOGO_LIMITS } from "./logo-image";
 import { finishPdfA } from "./pdfa";
 
 const FONT_FAMILY = "Arimo";
@@ -506,6 +507,14 @@ export async function buildInvoicePdf(
   data: InvoicePdfData,
   options: { facturX?: string | null } = {},
 ): Promise<Buffer> {
-  const pdf = await renderToBuffer(<InvoiceDocument data={data} />);
+  // Checked again here (#7276): a logo stored before the check existed never
+  // passed it. One that fails is left out - the invoice still has to go out.
+  let logoDataUrl: string | null = null;
+  if (data.logoDataUrl) {
+    const logo = cleanLogo(data.logoDataUrl, STORED_LOGO_LIMITS);
+    if (logo.ok) logoDataUrl = logo.dataUrl;
+    else console.warn(`[pdf] logo left out: ${logo.message}`);
+  }
+  const pdf = await renderToBuffer(<InvoiceDocument data={{ ...data, logoDataUrl }} />);
   return finishPdfA(pdf, { facturX: options.facturX ?? null });
 }

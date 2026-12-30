@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { getDb } from "@/db";
+import { dataUrlMatchesContent } from "@/lib/file-type";
 import {
   ReceiptScanError,
   scanReceipt,
@@ -45,7 +46,12 @@ const scanReceiptInput = z.object({
     )
     .max(2_000_000, "Receipt is too large to scan - keep it under ~1.5MB"),
   mimeType: z.enum(["image/png", "image/jpeg"]),
-});
+}).refine(
+  (image) =>
+    image.dataUrl.startsWith(`data:${image.mimeType};`) &&
+    dataUrlMatchesContent(image.dataUrl),
+  { path: ["dataUrl"], message: "That file isn't a real PNG or JPEG image" },
+);
 
 // An expense id from another business is indistinguishable from a missing
 // record: the service scopes every query by ctx.businessId.

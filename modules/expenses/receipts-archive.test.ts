@@ -117,6 +117,21 @@ describe("buildReceiptsArchive", () => {
     expect(csv).toContain("2026-07-20 ticket.png");
   });
 
+  it("names each file after what it really is (#7276)", () => {
+    const asPng = (text: string) => `data:image/png;base64,${Buffer.from(text).toString("base64")}`;
+    const files = unzipSync(
+      buildReceiptsArchive([
+        row({ receiptDataUrl: asPng("<html>"), receiptFilename: "page.html" }),
+        row({ receiptDataUrl: asPng("%PDF-1.7 ..."), receiptFilename: "scan.png" }),
+      ]),
+    );
+    expect(Object.keys(files).sort()).toEqual([
+      "2026-07-14 page.bin",
+      "2026-07-14 scan.pdf",
+      "summary.csv",
+    ]);
+  });
+
   it("skips rows whose data URL is missing or malformed", () => {
     const archive = buildReceiptsArchive([
       row(),
