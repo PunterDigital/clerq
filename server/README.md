@@ -8,6 +8,9 @@ between the Next.js app and the domain modules in `/modules`.
   `GOOGLE_CLIENT_SECRET` exist - self-hosting never requires a third
   party. Database sessions via the Drizzle adapter; HTTP entry at
   `app/api/auth/[...all]/route.ts`.
+- `sign-in-limit.ts` - password tries per account (ten, then one a minute),
+  counted in the database. A browser that signed in before has its own count,
+  so a stranger's guesses don't keep the owner out.
 - `membership.ts` - resolves a user's active business (oldest membership
   until multi-entity switching lands in Phase 4).
 - `updates.ts` - self-hosted update checking: compares the running build

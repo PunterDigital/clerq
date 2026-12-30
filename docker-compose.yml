@@ -48,6 +48,9 @@ services:
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # Only needed behind some reverse proxies - see .env.example.
+      CLERQ_TRUSTED_PROXIES: ${CLERQ_TRUSTED_PROXIES:-}
+      CLERQ_CLIENT_IP_HEADER: ${CLERQ_CLIENT_IP_HEADER:-}
     depends_on:
       postgres:
         condition: service_healthy

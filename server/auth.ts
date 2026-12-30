@@ -7,6 +7,17 @@ import { getDb, schema } from "@/db";
 import { isAllowedRedirectUri } from "@/lib/oauth-redirect";
 import { CLERQ_SCOPES } from "@/lib/oauth-scopes";
 import { retireRefreshToken } from "@/server/mcp/connections";
+import {
+  clearSignInTries,
+  clientIpOptions,
+  KNOWN_DEVICE_COOKIE,
+  KNOWN_DEVICE_MAX_AGE,
+  knownDeviceValue,
+  signInKey,
+  takeSignInTry,
+} from "@/server/sign-in-limit";
+
+type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
 
 // Better Auth's MCP authorize endpoint only shows the consent page when the
 // request itself asks for it (prompt=consent). Without it, a signed-in user
@@ -23,7 +34,7 @@ import { retireRefreshToken } from "@/server/mcp/connections";
 // javascript:..." passed it, and the consent page then ran that script on
 // Clerq's origin (#7197). So addresses are checked here when an app registers,
 // and again on authorize, for apps registered before this check existed.
-export const guardMcpOAuth = createAuthMiddleware(async (ctx) => {
+function guardMcpOAuth(ctx: HookContext) {
   if (ctx.path === "/mcp/register") {
     const uris: unknown = ctx.body?.redirect_uris;
     if (Array.isArray(uris) && !uris.every(isAllowedRedirectUri)) {
@@ -41,11 +52,11 @@ export const guardMcpOAuth = createAuthMiddleware(async (ctx) => {
     throw new APIError("BAD_REQUEST", { message: "Invalid redirect URI" });
   }
   return { context: { query: { ...ctx.query, prompt: "consent" } } };
-});
+}
 
 // A refresh token works once (#7251). The plugin leaves the used one valid, so a
 // copy of it would keep working next to the app's own.
-export const retireUsedRefreshToken = createAuthMiddleware(async (ctx) => {
+async function retireUsedRefreshToken(ctx: HookContext) {
   if (ctx.path !== "/mcp/token") return;
   const body: Record<string, unknown> =
     ctx.body instanceof FormData ? Object.fromEntries(ctx.body) : (ctx.body ?? {});
@@ -58,6 +69,62 @@ export const retireUsedRefreshToken = createAuthMiddleware(async (ctx) => {
       error_description: "invalid refresh token",
     });
   }
+}
+
+const knownDeviceCookie = (ctx: HookContext) =>
+  ctx.context.createAuthCookie(KNOWN_DEVICE_COOKIE, { maxAge: KNOWN_DEVICE_MAX_AGE });
+
+async function signInKeyFor(ctx: HookContext, email: string) {
+  return signInKey(
+    email,
+    await ctx.getSignedCookie(knownDeviceCookie(ctx).name, ctx.context.secret),
+  );
+}
+
+// A limit on password tries for each account, next to Better Auth's own limit
+// for each IP address (#7263, server/sign-in-limit.ts).
+async function limitSignIn(ctx: HookContext) {
+  const email: unknown = ctx.body?.email;
+  // Not text: Better Auth refuses it, and no password is checked.
+  if (ctx.path !== "/sign-in/email" || typeof email !== "string") return;
+  const wait = await takeSignInTry(getDb(), await signInKeyFor(ctx, email));
+  if (wait === 0) return;
+  throw new APIError(
+    "TOO_MANY_REQUESTS",
+    {
+      code: "TOO_MANY_SIGN_IN_TRIES",
+      message: `Too many tries for this account. Please try again in ${wait} ${wait === 1 ? "second" : "seconds"}.`,
+    },
+    { "Retry-After": String(wait) },
+  );
+}
+
+async function rememberSignIn(ctx: HookContext) {
+  const email: unknown = ctx.body?.email;
+  if (ctx.path !== "/sign-in/email" || typeof email !== "string") return;
+  if (!ctx.context.newSession) return; // wrong password
+  const key = await signInKeyFor(ctx, email);
+  await clearSignInTries(getDb(), key);
+  if (key.startsWith("device:")) return;
+  const cookie = knownDeviceCookie(ctx);
+  await ctx.setSignedCookie(
+    cookie.name,
+    knownDeviceValue(email),
+    ctx.context.secret,
+    cookie.attributes,
+  );
+}
+
+// Better Auth takes one hook for each moment. The parts are plain functions: a
+// middleware that calls another middleware loses its answer and its cookies.
+const beforeRequest = createAuthMiddleware(async (ctx) => {
+  await limitSignIn(ctx);
+  return guardMcpOAuth(ctx);
+});
+
+const afterRequest = createAuthMiddleware(async (ctx) => {
+  await rememberSignIn(ctx);
+  await retireUsedRefreshToken(ctx);
 });
 
 // The plugin accepts extra scopes on authorize, but announces only its own
@@ -93,7 +160,8 @@ function createAuth() {
     emailAndPassword: {
       enabled: true,
     },
-    hooks: { before: guardMcpOAuth, after: retireUsedRefreshToken },
+    hooks: { before: beforeRequest, after: afterRequest },
+    advanced: { ipAddress: clientIpOptions() },
     // Over HTTP this answers the whole token row, refresh token included, to
     // whoever holds an access token (#7251). withMcpAuth calls it in-process,
     // which this doesn't touch.
