@@ -1064,3 +1064,15 @@ export const fxRate = pgTable(
   },
   (table) => [primaryKey({ columns: [table.rateDate, table.base, table.quote] })],
 );
+
+// Password tries per account (server/sign-in-limit.ts, #7263). The key is a hash
+// of the address typed in, whether or not it has an account. Rows are only of
+// use for ten minutes and are removed by later sign-ins.
+export const signInLimit = pgTable(
+  "sign_in_limit",
+  {
+    key: text("key").primaryKey(),
+    usedUntil: timestamp("used_until", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("sign_in_limit_used_until_idx").on(table.usedUntil)],
+);

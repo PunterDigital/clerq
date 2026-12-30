@@ -24,6 +24,8 @@ import * as schema from "./schema";
 //   admin and the user they viewed as, not by any business
 // - fx_rate is a cache of public ECB reference rates (#5689), the same for
 //   every business
+// - sign_in_limit counts password tries before anyone is signed in (#7263), so
+//   there is no business yet
 const exemptTables = [
   "business",
   "user",
@@ -38,6 +40,7 @@ const exemptTables = [
   "user_suspension",
   "impersonation",
   "fx_rate",
+  "sign_in_limit",
 ];
 
 const tables = Object.values(schema).filter((value) => is(value, PgTable));

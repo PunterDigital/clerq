@@ -239,6 +239,13 @@
       "when": 1795475532568,
       "tag": "0033_fx_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798668362925,
+      "tag": "0034_sign_in_limit",
+      "breakpoints": true
     }
   ]
 }
