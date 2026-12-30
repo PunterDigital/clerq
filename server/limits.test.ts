@@ -1,5 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
+import { strFromU8, unzipSync } from "fflate";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { schema, setTestDb, type Db } from "@/db";
@@ -155,4 +156,100 @@ describe("recurring invoices (#7288)", () => {
       message: expect.stringContaining("200 active recurring invoices"),
     });
   });
+});
+
+describe("receipt storage and bulk downloads (#7282)", () => {
+  // A PNG of this many bytes, as far as its first bytes tell.
+  const png = (bytes: number) => {
+    const file = Buffer.alloc(bytes);
+    Buffer.from(PNG.split(",")[1], "base64").copy(file);
+    return {
+      dataUrl: `data:image/png;base64,${file.toString("base64")}`,
+      filename: "receipt.png",
+      mimeType: "image/png" as const,
+    };
+  };
+  const expense = (receipt: ReturnType<typeof png> | null) => ({
+    description: "Taxi",
+    amountMinor: 1000,
+    currency: "EUR",
+    incurredAt: new Date("2026-03-10T00:00:00Z"),
+    receipt,
+  });
+  const receiptsRequest = () =>
+    new Request(
+      "http://localhost/api/expenses/receipts?from=2026-03-01T00:00:00Z&to=2026-04-01T00:00:00Z",
+    );
+
+  beforeEach(async () => {
+    await db.delete(schema.expense);
+  });
+
+  it("refuses a receipt above the limit, and keeps everything that is there", async () => {
+    vi.stubEnv("CLERQ_RECEIPT_STORAGE_MB", "1");
+    const { expenses } = callerFor("olive");
+    const first = await expenses.create(expense(png(600_000)));
+    const full = {
+      code: "PRECONDITION_FAILED",
+      message: expect.stringContaining("used its 1 MB of receipt storage"),
+    };
+    await expect(expenses.create(expense(png(600_000)))).rejects.toMatchObject(full);
+
+    // Without a receipt, or with one that fits, it saves as usual.
+    const second = await expenses.create(expense(null));
+    const update = (expenseId: string, receipt: ReturnType<typeof png>) =>
+      expenses.update({ expenseId, data: expense(receipt) });
+    await expect(update(second.id, png(600_000))).rejects.toMatchObject(full);
+    await update(second.id, png(400_000));
+    // Its own old receipt doesn't count when it is replaced.
+    await update(first.id, png(500_000));
+    expect(await expenses.list()).toHaveLength(2);
+
+    // A lower limit later on never gets in the way of a smaller receipt.
+    vi.stubEnv("CLERQ_RECEIPT_STORAGE_MB", "0.1");
+    await update(first.id, png(450_000));
+    await expect(update(first.id, png(470_000))).rejects.toMatchObject({ code: full.code });
+  }, 30_000);
+
+  it("has no limit without the setting", async () => {
+    vi.stubEnv("CLERQ_RECEIPT_STORAGE_MB", "");
+    const { expenses } = callerFor("olive");
+    for (let i = 0; i < 3; i += 1) await expenses.create(expense(png(1_000_000)));
+    expect(await expenses.list()).toHaveLength(3);
+  }, 30_000);
+
+  it("sends the zip and the full export, up to a number of times in 10 minutes", async () => {
+    await callerFor("olive").expenses.create(expense(png(2_000)));
+    signedIn = sessionFor("olive");
+    const receipts = await import("@/app/api/expenses/receipts/route");
+    const everything = await import("@/app/api/export/route");
+
+    const zip = await receipts.GET(receiptsRequest());
+    expect(zip.status).toBe(200);
+    const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+    expect(Object.keys(files)).toEqual([expect.stringMatching(/ receipt\.png$/), "summary.csv"]);
+    expect(strFromU8(files["summary.csv"])).toContain("Taxi");
+
+    const json = await everything.GET(new Request("http://localhost/api/export"));
+    expect(json.headers.get("content-disposition")).toMatch(/clerq-export-biz-.*\.json/);
+    const data = (await json.json()) as { businessId: string; data: { expenses: unknown[] } };
+    expect(data.businessId).toBe(bizId);
+    expect(data.data.expenses).toHaveLength(1);
+
+    for (let i = 1; i < 5; i += 1) {
+      const res = await everything.GET(new Request("http://localhost/api/export"));
+      expect(res.status).toBe(200);
+      await res.body?.cancel();
+    }
+    const refused = await everything.GET(new Request("http://localhost/api/export"));
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+    await expect(callerFor("olive").dataExport.everything()).rejects.toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+    });
+    // Receipts have their own count.
+    const again = await receipts.GET(receiptsRequest());
+    expect(again.status).toBe(200);
+    await again.body?.cancel();
+  }, 30_000);
 });

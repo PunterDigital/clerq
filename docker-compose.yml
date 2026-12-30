@@ -52,6 +52,8 @@ services:
       # Only needed behind some reverse proxies - see .env.example.
       CLERQ_TRUSTED_PROXIES: ${CLERQ_TRUSTED_PROXIES:-}
       CLERQ_CLIENT_IP_HEADER: ${CLERQ_CLIENT_IP_HEADER:-}
+      # Receipt storage per business - see .env.example. Empty is no limit.
+      CLERQ_RECEIPT_STORAGE_MB: ${CLERQ_RECEIPT_STORAGE_MB:-}
     depends_on:
       postgres:
         condition: service_healthy

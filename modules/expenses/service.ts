@@ -10,6 +10,7 @@ import {
   isNotNull,
   lt,
   or,
+  sql,
 } from "drizzle-orm";
 import { z } from "zod";
 
@@ -18,6 +19,7 @@ import { schema } from "@/db";
 import { dataUrlMatchesContent } from "@/lib/file-type";
 import { likeContains } from "@/lib/search";
 
+import { assertReceiptFits } from "./storage";
 import { setExpenseTags, tagIdsSchema, tagsForExpenses } from "./tags";
 
 // Every function takes the caller's businessId and applies it to every
@@ -146,10 +148,9 @@ export async function listExpenses(
   return rows.map((row) => ({ ...row, tags: tags.get(row.id) ?? [] }));
 }
 
-// Receipted expenses in a half-open [from, to) window, receipt bytes
-// included - the source for the "download all receipts for a period" zip.
-// Rows can be ~2MB each, so this is only ever called for a bounded period,
-// never the whole table.
+// Receipted expenses in a half-open [from, to) window - the source for the
+// "download all receipts for a period" zip. Without the files, which can be
+// ~2MB each: the zip reads those one at a time with getReceiptDataUrl.
 export async function listExpenseReceipts(
   db: Db,
   businessId: string,
@@ -165,9 +166,8 @@ export async function listExpenseReceipts(
       category: schema.expense.category,
       status: schema.expense.status,
       incurredAt: schema.expense.incurredAt,
-      receiptDataUrl: schema.expense.receiptDataUrl,
       receiptFilename: schema.expense.receiptFilename,
-      receiptMimeType: schema.expense.receiptMimeType,
+      receiptLength: sql<number>`octet_length(${schema.expense.receiptDataUrl})`.mapWith(Number),
     })
     .from(schema.expense)
     .where(
@@ -180,6 +180,24 @@ export async function listExpenseReceipts(
     )
     // Chronological, so the zip's file listing reads like a ledger.
     .orderBy(asc(schema.expense.incurredAt), asc(schema.expense.createdAt));
+}
+
+// One stored receipt, or null when the expense or its receipt is gone.
+export async function getReceiptDataUrl(
+  db: Db,
+  businessId: string,
+  expenseId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ dataUrl: schema.expense.receiptDataUrl })
+    .from(schema.expense)
+    .where(
+      and(
+        eq(schema.expense.businessId, businessId),
+        eq(schema.expense.id, expenseId),
+      ),
+    );
+  return row?.dataUrl ?? null;
 }
 
 // The full row, including the receipt data URL - only fetched one at a time.
@@ -223,6 +241,9 @@ export async function createExpense(
   input: ExpenseInput,
 ) {
   return db.transaction(async (tx) => {
+    if (input.receipt) {
+      await assertReceiptFits(tx, businessId, input.receipt.dataUrl);
+    }
     const [created] = await tx
       .insert(schema.expense)
       .values({
@@ -255,6 +276,9 @@ export async function updateExpense(
   const receipt =
     input.receipt === undefined ? {} : receiptColumns(input.receipt);
   return db.transaction(async (tx) => {
+    if (input.receipt) {
+      await assertReceiptFits(tx, businessId, input.receipt.dataUrl, expenseId);
+    }
     const [updated] = await tx
       .update(schema.expense)
       .set({

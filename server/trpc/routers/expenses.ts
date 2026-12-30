@@ -18,6 +18,7 @@ import {
   setExpenseStatus,
   updateExpense,
 } from "@/modules/expenses/service";
+import { ReceiptStorageFullError } from "@/modules/expenses/storage";
 import {
   createTag,
   deleteTag,
@@ -64,14 +65,18 @@ function found<T>(row: T | null): T {
   return row;
 }
 
-// Tag errors from the service as tRPC errors: a name clash is a CONFLICT, a
-// tag id from another business a BAD_REQUEST (like a missing record).
-async function tagCall<T>(run: () => Promise<T>): Promise<T> {
+// Errors from the service as tRPC errors: a name clash is a CONFLICT, a tag id
+// from another business a BAD_REQUEST (like a missing record), and no room for
+// a receipt a PRECONDITION_FAILED.
+async function serviceCall<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
     if (error instanceof TagNameTakenError) {
       throw new TRPCError({ code: "CONFLICT", message: error.message });
+    }
+    if (error instanceof ReceiptStorageFullError) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
     }
     if (error instanceof UnknownTagError) {
       throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
@@ -109,20 +114,20 @@ const tagsRouter = createTRPCRouter({
           message: "You don't have permission to create expense tags",
         });
       }
-      return tagCall(() => createTag(getDb(), ctx.businessId, input));
+      return serviceCall(() => createTag(getDb(), ctx.businessId, input));
     }),
 
   // Ids for these names, creating the missing ones (MCP speaks in names).
   ensure: permissionProcedure("expenses.create")
     .input(z.object({ names: z.array(tagNameSchema).max(MAX_TAGS_PER_EXPENSE) }))
     .mutation(({ ctx, input }) =>
-      tagCall(() => ensureTagsByName(getDb(), ctx.businessId, input.names)),
+      serviceCall(() => ensureTagsByName(getDb(), ctx.businessId, input.names)),
     ),
 
   update: permissionProcedure("expenses.manageTags")
     .input(tagIdInput.extend({ data: tagInputSchema }))
     .mutation(async ({ ctx, input }) => {
-      const tag = await tagCall(() =>
+      const tag = await serviceCall(() =>
         updateTag(getDb(), ctx.businessId, input.tagId, input.data),
       );
       if (!tag) throw new TRPCError({ code: "NOT_FOUND", message: "No such tag" });
@@ -169,7 +174,7 @@ export const expensesRouter = createTRPCRouter({
   create: permissionProcedure("expenses.create")
     .input(expenseInputSchema)
     .mutation(({ ctx, input }) =>
-      tagCall(() => createExpense(getDb(), ctx.businessId, input)),
+      serviceCall(() => createExpense(getDb(), ctx.businessId, input)),
     ),
 
   // Read a receipt image with OpenRouter and return suggested fields for the
@@ -203,7 +208,7 @@ export const expensesRouter = createTRPCRouter({
     .input(expenseIdInput.extend({ data: expenseInputSchema }))
     .mutation(async ({ ctx, input }) =>
       found(
-        await tagCall(() =>
+        await serviceCall(() =>
           updateExpense(getDb(), ctx.businessId, input.expenseId, input.data),
         ),
       ),

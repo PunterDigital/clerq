@@ -54,6 +54,17 @@ export function scanLimits(userId: string, businessId: string): UsageLimit[] {
   ];
 }
 
+// Bulk downloads read everything a business has stored (#7282). A year of
+// receipts, month by month, fits in one window.
+const DOWNLOADS = { receipts: 20, export: 5 } as const;
+export type DownloadKind = keyof typeof DOWNLOADS;
+
+export function downloadLimits(kind: DownloadKind, userId: string): UsageLimit[] {
+  return [
+    { key: `download:${kind}:user:${userId}`, max: DOWNLOADS[kind], windowMs: 10 * MINUTE },
+  ];
+}
+
 // "in 4 minutes", "in 1 hour": for the message someone sees at a limit.
 export function waitText(seconds: number): string {
   const minutes = Math.max(1, Math.ceil(seconds / 60));

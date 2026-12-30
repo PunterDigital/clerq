@@ -1,6 +1,7 @@
 import { getDb } from "@/db";
-import { exportBusinessData } from "@/modules/export/service";
-import { resolveDownloadAccess } from "@/server/download-access";
+import { streamChunks } from "@/lib/chunk-stream";
+import { exportChunks, exportedBusinessName } from "@/modules/export/service";
+import { resolveDownloadAccess, tooManyDownloads } from "@/server/download-access";
 
 // Download the caller's entire business as one portable JSON file - the
 // user-facing "export everything" action. It mirrors the tenancy and
@@ -34,16 +35,18 @@ export async function GET(req: Request): Promise<Response> {
     });
   }
 
-  const data = await exportBusinessData(getDb(), membership.businessId);
+  const refused = tooManyDownloads("export", membership.userId);
+  if (refused) return refused;
 
-  const businessName = (data.data.business[0] as { name?: string } | undefined)
-    ?.name;
-  const datePart = data.exportedAt.slice(0, 10); // YYYY-MM-DD
+  const db = getDb();
+  const { businessId } = membership;
+  const exportedAt = new Date();
+  const businessName = await exportedBusinessName(db, businessId);
+  const datePart = exportedAt.toISOString().slice(0, 10); // YYYY-MM-DD
   const filename = `clerq-export-${slugify(businessName ?? "business")}-${datePart}.json`;
 
-  // Pretty-printed: an export is meant to be read and re-imported by a human or
-  // a tool, not squeezed for bytes.
-  return new Response(JSON.stringify(data, null, 2), {
+  // Sent piece by piece: the receipts in it can add up to gigabytes (#7282).
+  return new Response(streamChunks(exportChunks(db, businessId, { exportedAt })), {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Content-Disposition": `attachment; filename="${filename}"`,

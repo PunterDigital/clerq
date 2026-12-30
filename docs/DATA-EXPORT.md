@@ -14,7 +14,9 @@ gated on the `data.export` permission (held by owners and admins by default):
 - **HTTP** - `GET /api/export` with your session cookie. Responds with
   `Content-Type: application/json` and a
   `Content-Disposition: attachment; filename="clerq-export-<business>-<date>.json"`.
-- **tRPC** - `dataExport.everything` returns the same object programmatically.
+  Up to 5 times in 10 minutes per person.
+- **tRPC** - `dataExport.everything` returns the same object programmatically,
+  as long as the business has no more than 50 MB of receipts.
 
 The export always reflects the caller's active business only; a business you
 are not a member of can never appear in the file. A suspended business cannot
