@@ -1,4 +1,4 @@
-import { zipSync, type Zippable } from "fflate";
+import { Zip, ZipDeflate, ZipPassThrough } from "fflate";
 
 import { detectFileType, FILE_EXTENSION, type KnownFileType } from "@/lib/file-type";
 import { minorToMajor } from "@/modules/billing/currency";
@@ -7,6 +7,10 @@ import { minorToMajor } from "@/modules/billing/currency";
 // summary.csv manifest tying each file back to its expense - the bundle a
 // user hands to an accountant. Pure over the queried rows so naming and
 // CSV rules are unit-testable without a database.
+
+// What a zip file can hold in this format, with some room to spare.
+export const MAX_ARCHIVE_FILES = 60_000;
+export const MAX_ARCHIVE_BYTES = 3.5 * 1024 ** 3;
 
 export type ReceiptRow = {
   id: string;
@@ -17,9 +21,7 @@ export type ReceiptRow = {
   category: string | null;
   status: string;
   incurredAt: Date;
-  receiptDataUrl: string | null;
   receiptFilename: string | null;
-  receiptMimeType: string | null;
 };
 
 function isoDate(date: Date): string {
@@ -44,11 +46,12 @@ function sanitizeStem(name: string): string {
 // when the upload had no usable name. Collisions get " (2)", " (3)", ...
 export function receiptEntryName(
   row: ReceiptRow,
+  type: KnownFileType | null,
   taken: Set<string>,
 ): string {
   // The caller reads the type from the file itself; a file that is none of
   // the three doesn't get to keep its own extension (#7276).
-  const ext = FILE_EXTENSION[row.receiptMimeType as KnownFileType] ?? "bin";
+  const ext = type ? FILE_EXTENSION[type] : "bin";
   const stem =
     sanitizeStem(row.receiptFilename ?? "") ||
     sanitizeStem(row.description) ||
@@ -107,9 +110,8 @@ export function receiptsSummaryCsv(
   return [header.join(","), ...lines].join("\r\n") + "\r\n";
 }
 
-// The stored data URL's base64 payload, decoded. Rows come from a query
-// that filters on receipt_data_url IS NOT NULL, so a missing payload here
-// means a malformed row - skip it rather than corrupt the archive.
+// The stored data URL's base64 payload, decoded. A missing payload means a
+// malformed row - skip it rather than corrupt the archive.
 function receiptBytes(dataUrl: string): Uint8Array | null {
   const comma = dataUrl.indexOf(",");
   if (comma === -1) return null;
@@ -120,29 +122,45 @@ function receiptBytes(dataUrl: string): Uint8Array | null {
   }
 }
 
-export function buildReceiptsArchive(rows: ReceiptRow[]): Uint8Array {
+// The zip, piece by piece. `load` reads one receipt at a time, so the memory a
+// download takes doesn't grow with its size (#7282). A receipt that was removed
+// since the rows were read is left out.
+export async function* receiptsArchive(
+  rows: readonly ReceiptRow[],
+  load: (expenseId: string) => Promise<string | null>,
+): AsyncGenerator<Uint8Array, void, void> {
+  let ready: Uint8Array[] = [];
+  let failure: Error | null = null;
+  const zip = new Zip((error, chunk) => {
+    if (error) failure = error;
+    else ready.push(chunk);
+  });
+  const take = () => {
+    if (failure) throw failure;
+    const chunks = ready;
+    ready = [];
+    return chunks;
+  };
+
   const taken = new Set<string>();
   const entries: { row: ReceiptRow; name: string }[] = [];
-  const files: Zippable = {};
-
   for (const row of rows) {
-    if (!row.receiptDataUrl) continue;
-    const bytes = receiptBytes(row.receiptDataUrl);
+    const dataUrl = await load(row.id);
+    const bytes = dataUrl ? receiptBytes(dataUrl) : null;
     if (!bytes) continue;
-    const name = receiptEntryName(
-      { ...row, receiptMimeType: detectFileType(bytes) },
-      taken,
-    );
+    const name = receiptEntryName(row, detectFileType(bytes), taken);
     entries.push({ row, name });
     // PNG/JPEG/PDF payloads are already compressed - store them as-is
     // instead of burning CPU deflating bytes that won't shrink.
-    files[name] = [bytes, { level: 0 }];
+    const file = new ZipPassThrough(name);
+    zip.add(file);
+    file.push(bytes, true);
+    yield* take();
   }
 
-  files["summary.csv"] = [
-    new TextEncoder().encode(receiptsSummaryCsv(entries)),
-    { level: 6 },
-  ];
-
-  return zipSync(files);
+  const summary = new ZipDeflate("summary.csv", { level: 6 });
+  zip.add(summary);
+  summary.push(new TextEncoder().encode(receiptsSummaryCsv(entries)), true);
+  zip.end();
+  yield* take();
 }

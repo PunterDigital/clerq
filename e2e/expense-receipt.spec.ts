@@ -1,4 +1,7 @@
+import { readFile } from "node:fs/promises";
+
 import { expect, test } from "@playwright/test";
+import { unzipSync } from "fflate";
 import { Client } from "pg";
 
 import { DEMO_EMAIL, DEMO_STATE } from "./env";
@@ -84,4 +87,29 @@ test("the expense page shows the receipt from its route; Open and Download work"
   expect(saved).toBeTruthy();
 
   expect(violations).toEqual([]);
+});
+
+test("the receipts zip and the full export arrive whole from the real server (#7282)", async ({
+  page,
+}) => {
+  const day = 24 * 60 * 60 * 1000;
+  const params = new URLSearchParams({
+    from: new Date(Date.now() - 2 * day).toISOString(),
+    to: new Date(Date.now() + 2 * day).toISOString(),
+  });
+  const zip = await page.request.get(`/api/expenses/receipts?${params}`);
+  expect(zip.status()).toBe(200);
+  const files = unzipSync(new Uint8Array(await zip.body()));
+  const name = Object.keys(files).find((file) => file.endsWith(" e2e-receipt.png"));
+  expect(Buffer.from(files[name!]).toString("base64")).toBe(PNG_BASE64);
+  expect(Buffer.from(files["summary.csv"]).toString()).toContain("E2E receipt route");
+
+  await page.goto("/settings/data");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("link", { name: "Export all data" }).click(),
+  ]);
+  const saved = JSON.parse(await readFile(await download.path(), "utf8"));
+  const mine = saved.data.expenses.find((expense: { id: string }) => expense.id === expenseId);
+  expect(mine.receiptDataUrl).toContain(PNG_BASE64);
 });

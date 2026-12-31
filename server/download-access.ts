@@ -6,6 +6,12 @@ import {
 } from "@/modules/platform/service";
 import { getActiveMembership } from "@/server/membership";
 import { getEffectiveSession } from "@/server/session";
+import {
+  downloadLimits,
+  takeUse,
+  waitText,
+  type DownloadKind,
+} from "@/server/usage-limit";
 
 // The gates a browser download route (a plain GET: PDFs, e-invoice XML,
 // receipts, the data export) must apply before it reads anything, the same
@@ -48,6 +54,16 @@ export async function resolveDownloadAccess(
     permissions: membership.permissions,
     impersonating: Boolean(session.impersonation),
   };
+}
+
+// Counts one bulk download; the answer to give when there were too many.
+export function tooManyDownloads(kind: DownloadKind, userId: string): Response | null {
+  const wait = takeUse(downloadLimits(kind, userId));
+  if (wait === 0) return null;
+  return new Response(`That's a lot of downloads at once - try again ${waitText(wait)}`, {
+    status: 429,
+    headers: { "Retry-After": String(wait) },
+  });
 }
 
 // Downloading an invoice's e-invoice (XML, or a PDF carrying Factur-X)

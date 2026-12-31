@@ -1,4 +1,4 @@
-import { asc, eq, getTableName } from "drizzle-orm";
+import { and, asc, eq, getTableName, inArray } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 
 import type { Db } from "@/db";
@@ -53,7 +53,32 @@ type ExportEntity = {
   key: string;
   table: PgTable;
   select: (db: Db, businessId: string) => Promise<unknown[]>;
+  // The same rows a few at a time, for a collection too large to hold at once.
+  batches?: (db: Db, businessId: string) => AsyncGenerator<unknown[], void, void>;
 };
+
+// Expenses carry their receipts, up to ~2MB each.
+const EXPENSES_PER_BATCH = 4;
+
+async function* expenseBatches(
+  db: Db,
+  businessId: string,
+): AsyncGenerator<unknown[], void, void> {
+  const { expense } = schema;
+  const ids = await db
+    .select({ id: expense.id })
+    .from(expense)
+    .where(eq(expense.businessId, businessId))
+    .orderBy(asc(expense.createdAt), asc(expense.id));
+  for (let i = 0; i < ids.length; i += EXPENSES_PER_BATCH) {
+    const batch = ids.slice(i, i + EXPENSES_PER_BATCH).map((row) => row.id);
+    yield await db
+      .select()
+      .from(expense)
+      .where(and(eq(expense.businessId, businessId), inArray(expense.id, batch)))
+      .orderBy(asc(expense.createdAt), asc(expense.id));
+  }
+}
 
 // The registry. Order is the order collections appear in the file (roughly:
 // the business itself, then the client -> project -> task -> time -> invoice
@@ -234,7 +259,8 @@ export const EXPORT_ENTITIES: ExportEntity[] = [
         .select()
         .from(schema.expense)
         .where(eq(schema.expense.businessId, businessId))
-        .orderBy(asc(schema.expense.createdAt)),
+        .orderBy(asc(schema.expense.createdAt), asc(schema.expense.id)),
+    batches: expenseBatches,
   },
   {
     // Expense tags and which expenses carry them (#4395).
@@ -366,6 +392,54 @@ export async function exportBusinessData(
     businessId,
     data,
   };
+}
+
+// The export as the text of its JSON file, piece by piece. Exactly what
+// JSON.stringify(await exportBusinessData(...), null, 2) gives, without holding
+// all of it: pretty-printed, because an export is meant to be read and
+// re-imported by a human or a tool, not squeezed for bytes.
+export async function* exportChunks(
+  db: Db,
+  businessId: string,
+  opts: { exportedAt?: Date } = {},
+): AsyncGenerator<string, void, void> {
+  const head = {
+    formatVersion: EXPORT_FORMAT_VERSION,
+    kind: EXPORT_KIND,
+    exportedAt: (opts.exportedAt ?? new Date()).toISOString(),
+    businessId,
+  };
+  yield `${JSON.stringify(head, null, 2).slice(0, -2)},\n  "data": {`;
+  let entitySeparator = "\n";
+  for (const entity of EXPORT_ENTITIES) {
+    yield `${entitySeparator}    ${JSON.stringify(entity.key)}: [`;
+    entitySeparator = ",\n";
+    const batches = entity.batches
+      ? entity.batches(db, businessId)
+      : [await entity.select(db, businessId)];
+    let rowSeparator = "\n";
+    for await (const rows of batches) {
+      for (const row of rows) {
+        // A line break inside a value is escaped, so these are only the layout's.
+        const text = JSON.stringify(row, null, 2).replaceAll("\n", "\n      ");
+        yield `${rowSeparator}      ${text}`;
+        rowSeparator = ",\n";
+      }
+    }
+    yield rowSeparator === "\n" ? "]" : "\n    ]";
+  }
+  yield "\n  }\n}";
+}
+
+export async function exportedBusinessName(
+  db: Db,
+  businessId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ name: schema.business.name })
+    .from(schema.business)
+    .where(eq(schema.business.id, businessId));
+  return row?.name ?? null;
 }
 
 // The table names the export covers, for the completeness gate in the tests.

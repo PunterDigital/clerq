@@ -117,8 +117,9 @@ docker compose up
 
 This starts Postgres, applies database migrations, and serves the app on
 [http://localhost:3000](http://localhost:3000). Defaults are fine for
-trying it locally; set `POSTGRES_PASSWORD` (see `.env.example`) before
-exposing it anywhere.
+trying it locally; set `POSTGRES_PASSWORD` and `BETTER_AUTH_SECRET` (see
+`.env.example`) before exposing it anywhere. Clerq refuses to start with the
+example secret once other machines can reach it.
 
 ### Make yourself a platform admin
 
@@ -157,7 +158,7 @@ Requires Node 24+, pnpm 10+, and a Postgres instance (or use
 
 ```bash
 pnpm install
-cp .env.example .env   # point DATABASE_URL at your Postgres
+cp .env.example .env   # point DATABASE_URL at your Postgres, set BETTER_AUTH_SECRET
 pnpm db:migrate
 pnpm db:seed           # optional demo data (demo@clerq.local / clerq-demo)
 pnpm dev

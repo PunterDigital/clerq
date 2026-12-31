@@ -8,6 +8,7 @@ import {
   createExpense,
   deleteExpense,
   getExpense,
+  getReceiptDataUrl,
   listExpenseReceipts,
   listExpenses,
   receiptSchema,
@@ -242,12 +243,15 @@ describe("expenses service - receipts in range", () => {
       to: new Date("2026-08-01T00:00:00Z"),
     });
 
-    // Chronological, receipt bytes included.
+    // Chronological; the receipt itself is read separately.
     expect(rows.map((r) => r.description)).toEqual([
       "July first moment",
       "July receipted",
     ]);
-    expect(rows.every((r) => r.receiptDataUrl === PNG)).toBe(true);
+    expect(rows.every((r) => r.receiptLength === PNG.length)).toBe(true);
+    expect(rows[0]).not.toHaveProperty("receiptDataUrl");
+    expect(await getReceiptDataUrl(db, biz, rows[0].id)).toBe(PNG);
+    expect(await getReceiptDataUrl(db, business.id, rows[0].id)).toBeNull();
   });
 });
 

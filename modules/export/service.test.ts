@@ -12,6 +12,7 @@ import {
   EXPORT_FORMAT_VERSION,
   EXPORT_KIND,
   exportBusinessData,
+  exportChunks,
   exportedTableNames,
 } from "./service";
 
@@ -390,6 +391,32 @@ describe("export completeness - data", () => {
     expect(member.email).toContain("@t.dev");
     // The whole thing round-trips through JSON (dates become ISO strings).
     expect(() => JSON.parse(JSON.stringify(exp))).not.toThrow();
+  });
+});
+
+describe("exportChunks (#7282)", () => {
+  it("is the same file, sent piece by piece", async () => {
+    // More expenses than one batch holds, one with a line break in a value.
+    await db.insert(schema.expense).values(
+      Array.from({ length: 9 }, (_, i) => ({
+        businessId: businessA.businessId,
+        description: `Expense ${i}\nsecond line`,
+        amountMinor: 100,
+        currency: "EUR",
+        incurredAt: new Date("2026-07-01T00:00:00Z"),
+      })),
+    );
+    const [empty] = await db
+      .insert(schema.business)
+      .values({ name: "Empty Co", currency: "EUR" })
+      .returning();
+    const exportedAt = new Date("2026-07-04T00:00:00Z");
+    for (const businessId of [businessA.businessId, empty.id]) {
+      let text = "";
+      for await (const chunk of exportChunks(db, businessId, { exportedAt })) text += chunk;
+      const whole = await exportBusinessData(db, businessId, { exportedAt });
+      expect(text).toBe(JSON.stringify(whole, null, 2));
+    }
   });
 });
 

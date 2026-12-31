@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { PGlite } from "@electric-sql/pglite";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { eq } from "drizzle-orm";
@@ -6,7 +8,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { schema, setTestDb, type Db } from "@/db";
 import { createTestDatabase } from "@/db/testing";
-import { insecureSecretProblem } from "@/lib/startup-checks";
+import {
+  insecureSecretProblem,
+  PUBLIC_SECRETS,
+  shortSecretWarning,
+} from "@/lib/startup-checks";
 import { receiptsSummaryCsv } from "@/modules/expenses/receipts-archive";
 import { setMemberPermission } from "@/modules/team/service";
 import { createApiKey } from "@/server/api-keys";
@@ -464,5 +470,41 @@ describe("startup checks", () => {
         BETTER_AUTH_URL: "https://clerq.example.com",
       }),
     ).toBeNull();
+  });
+
+  it("refuses every secret published in the repository (#7302)", () => {
+    for (const secret of ["change-me", "preview-secret-not-used-anywhere-real", " change-me "]) {
+      const env = { BETTER_AUTH_SECRET: secret, BETTER_AUTH_URL: "https://clerq.example.com" };
+      expect(insecureSecretProblem(env)).toMatch(/openssl rand/);
+      expect(insecureSecretProblem({ ...env, BETTER_AUTH_URL: "http://localhost:3000" })).toBeNull();
+    }
+    // The files an operator starts from hold no secret that isn't in the list.
+    for (const file of [".env.example", "docker-compose.yml", "preview/docker-compose.coolify.yml"]) {
+      const text = readFileSync(file, "utf8");
+      const values = [
+        ...text.matchAll(/BETTER_AUTH_SECRET:-([^}]+)\}/g),
+        ...text.matchAll(/^BETTER_AUTH_SECRET=(.+)$/gm),
+      ].map((match) => match[1].trim());
+      for (const value of values) expect(PUBLIC_SECRETS).toContain(value);
+    }
+  });
+
+  it("counts an instance that other machines can reach as public, whatever its URL says", () => {
+    const env = {
+      BETTER_AUTH_SECRET: "clerq-dev-secret-change-me",
+      BETTER_AUTH_URL: "http://localhost:3000",
+    };
+    expect(insecureSecretProblem({ ...env, APP_BIND: "0.0.0.0" })).toMatch(/APP_BIND is 0\.0\.0\.0/);
+    expect(insecureSecretProblem({ ...env, APP_BIND: "127.0.0.1" })).toBeNull();
+    expect(insecureSecretProblem({ ...env, APP_BIND: "" })).toBeNull();
+  });
+
+  it("only warns about a short private secret, without repeating it", () => {
+    const env = { BETTER_AUTH_SECRET: "short-but-mine", BETTER_AUTH_URL: "https://clerq.example.com" };
+    expect(insecureSecretProblem(env)).toBeNull();
+    expect(shortSecretWarning(env)).toMatch(/shorter than 32/);
+    expect(shortSecretWarning(env)).not.toContain("short-but-mine");
+    expect(shortSecretWarning({ ...env, BETTER_AUTH_SECRET: "x".repeat(32) })).toBeNull();
+    expect(shortSecretWarning({ ...env, BETTER_AUTH_URL: "http://localhost:3000" })).toBeNull();
   });
 });

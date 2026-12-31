@@ -1,7 +1,12 @@
 import { getDb } from "@/db";
-import { buildReceiptsArchive } from "@/modules/expenses/receipts-archive";
-import { listExpenseReceipts } from "@/modules/expenses/service";
-import { resolveDownloadAccess } from "@/server/download-access";
+import { streamChunks } from "@/lib/chunk-stream";
+import {
+  MAX_ARCHIVE_BYTES,
+  MAX_ARCHIVE_FILES,
+  receiptsArchive,
+} from "@/modules/expenses/receipts-archive";
+import { getReceiptDataUrl, listExpenseReceipts } from "@/modules/expenses/service";
+import { resolveDownloadAccess, tooManyDownloads } from "@/server/download-access";
 
 // Download every expense receipt whose incurred date falls in [from, to) as
 // a single zip - the "hand a month's invoices to the accountant" action.
@@ -17,9 +22,10 @@ import { resolveDownloadAccess } from "@/server/download-access";
 // midnights (see expense-form.tsx), so the month boundary has to be drawn
 // where the user lives, not where the server runs.
 
-// A year plus slack. The archive is built in memory (receipts are capped at
-// ~1.5MB each), so an unbounded range is the one way a caller could balloon
-// this into an out-of-memory request.
+// The zip is sent piece by piece, reading one receipt at a time (#7282), so a
+// month with many receipts takes no more memory than one with a few.
+
+// A year plus slack.
 const MAX_RANGE_MS = 400 * 24 * 60 * 60 * 1000;
 
 export async function GET(req: Request): Promise<Response> {
@@ -51,7 +57,12 @@ export async function GET(req: Request): Promise<Response> {
     });
   }
 
-  const rows = await listExpenseReceipts(getDb(), membership.businessId, {
+  const refused = tooManyDownloads("receipts", membership.userId);
+  if (refused) return refused;
+
+  const db = getDb();
+  const { businessId } = membership;
+  const rows = await listExpenseReceipts(db, businessId, {
     from,
     to,
   });
@@ -59,12 +70,18 @@ export async function GET(req: Request): Promise<Response> {
     return new Response("No receipts in this period", { status: 404 });
   }
 
-  const archive = buildReceiptsArchive(rows);
+  const bytes = rows.reduce((sum, row) => sum + row.receiptLength, 0);
+  if (rows.length > MAX_ARCHIVE_FILES || bytes > MAX_ARCHIVE_BYTES) {
+    return new Response("Too many receipts for one download - choose a shorter period", {
+      status: 413,
+    });
+  }
+  const archive = receiptsArchive(rows, (id) => getReceiptDataUrl(db, businessId, id));
 
   // The dialog that calls this names the saved file after the chosen month;
   // this header is the fallback for anyone hitting the URL directly.
   const datePart = from.toISOString().slice(0, 10);
-  return new Response(new Uint8Array(archive), {
+  return new Response(streamChunks(archive), {
     headers: {
       "Content-Type": "application/zip",
       "Content-Disposition": `attachment; filename="expense-receipts-${datePart}.zip"`,

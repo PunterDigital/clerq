@@ -1,0 +1,74 @@
+// How often a person or a business may start something that costs money or a lot
+// of work: reading a receipt with AI, a bulk download. In memory with fixed
+// windows, like the REST API's limit (server/api/v1.ts): Clerq runs as one
+// process per deployment.
+
+export type UsageLimit = {
+  // Names both what is limited and for whom, e.g. "scan:user:<id>".
+  key: string;
+  max: number;
+  windowMs: number;
+};
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+const windows = new Map<string, { count: number; endsAt: number }>();
+
+// Counts one use against every limit, or against none when one of them is used
+// up. Returns 0 when it may go ahead, or else the seconds to wait.
+export function takeUse(limits: readonly UsageLimit[], now = Date.now()): number {
+  if (windows.size > 10_000) {
+    for (const [key, window] of windows) {
+      if (window.endsAt <= now) windows.delete(key);
+    }
+  }
+  let waitMs = 0;
+  for (const { key, max } of limits) {
+    const window = windows.get(key);
+    if (window && window.endsAt > now && window.count >= max) {
+      waitMs = Math.max(waitMs, window.endsAt - now);
+    }
+  }
+  if (waitMs > 0) return Math.ceil(waitMs / 1000);
+
+  for (const { key, windowMs } of limits) {
+    const window = windows.get(key);
+    if (window && window.endsAt > now) window.count += 1;
+    else windows.set(key, { count: 1, endsAt: now + windowMs });
+  }
+  return 0;
+}
+
+export function resetUsage(): void {
+  windows.clear();
+}
+
+export const SCANS_PER_USER = 30;
+export const SCANS_PER_BUSINESS = 200;
+
+export function scanLimits(userId: string, businessId: string): UsageLimit[] {
+  return [
+    { key: `scan:user:${userId}`, max: SCANS_PER_USER, windowMs: 10 * MINUTE },
+    { key: `scan:business:${businessId}`, max: SCANS_PER_BUSINESS, windowMs: DAY },
+  ];
+}
+
+// Bulk downloads read everything a business has stored (#7282). A year of
+// receipts, month by month, fits in one window.
+const DOWNLOADS = { receipts: 20, export: 5 } as const;
+export type DownloadKind = keyof typeof DOWNLOADS;
+
+export function downloadLimits(kind: DownloadKind, userId: string): UsageLimit[] {
+  return [
+    { key: `download:${kind}:user:${userId}`, max: DOWNLOADS[kind], windowMs: 10 * MINUTE },
+  ];
+}
+
+// "in 4 minutes", "in 1 hour": for the message someone sees at a limit.
+export function waitText(seconds: number): string {
+  const minutes = Math.max(1, Math.ceil(seconds / 60));
+  const [amount, unit] =
+    minutes < 60 ? [minutes, "minute"] : [Math.ceil(minutes / 60), "hour"];
+  return `in ${amount} ${unit}${amount === 1 ? "" : "s"}`;
+}

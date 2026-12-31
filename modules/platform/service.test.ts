@@ -38,6 +38,7 @@ beforeEach(async () => {
   // FK-safe order: children before the parents they reference.
   await db.delete(schema.invoice);
   await db.delete(schema.expense);
+  await db.delete(schema.invoiceSchedule);
   await db.delete(schema.client);
   await db.delete(schema.businessMember);
   await db.delete(schema.platformAdmin);
@@ -183,6 +184,44 @@ describe("business moderation", () => {
     const reactivated = await reactivateBusiness(db, biz.id);
     expect(reactivated).toMatchObject({ ok: true });
     expect(await getBusinessSuspension(db, biz.id)).toBeNull();
+  });
+
+  it("skips the recurring invoices missed during a suspension (#7288)", async () => {
+    const [biz] = await db
+      .insert(schema.business)
+      .values({ name: "Paused Co", currency: "EUR" })
+      .returning();
+    const [client] = await db
+      .insert(schema.client)
+      .values({ businessId: biz.id, name: "Client" })
+      .returning();
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
+    const missed = daysAgo(24);
+    const later = daysAgo(-3);
+    const schedule = (nextRunAt: Date, status: "active" | "paused" = "active") => ({
+      businessId: biz.id,
+      clientId: client.id,
+      name: "Weekly",
+      currency: "EUR",
+      taxTreatment: "zero_rated" as const,
+      frequency: "weekly" as const,
+      startDate: nextRunAt,
+      nextRunAt,
+      status,
+    });
+    const rows = await db
+      .insert(schema.invoiceSchedule)
+      .values([schedule(missed), schedule(later), schedule(missed, "paused")])
+      .returning();
+    await suspendBusiness(db, biz.id, "admin-a");
+    await reactivateBusiness(db, biz.id);
+
+    const after = await db.select().from(schema.invoiceSchedule);
+    const nextRun = (id: string) => after.find((s) => s.id === id)?.nextRunAt;
+    // 24 days ago plus four weeks: the first date still to come.
+    expect(nextRun(rows[0].id)).toEqual(new Date(missed.getTime() + 28 * 86_400_000));
+    expect(nextRun(rows[1].id)).toEqual(later);
+    expect(nextRun(rows[2].id)).toEqual(missed);
   });
 
   it("lists businesses with search, pagination and member counts", async () => {
