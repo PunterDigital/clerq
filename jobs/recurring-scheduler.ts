@@ -42,6 +42,13 @@ export function startRecurringScheduler(): void {
       // Fail loud, but never let a bad sweep take the server down with it.
       console.error("[recurring] sweep failed", err);
     }
+    try {
+      const { getDb } = await import("@/db");
+      const { runCleanUp } = await import("@/jobs/clean-up");
+      await runCleanUp(getDb());
+    } catch (err) {
+      console.error("[clean-up] failed", err);
+    }
   };
 
   setTimeout(tick, FIRST_TICK_DELAY_MS);

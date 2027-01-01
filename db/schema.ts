@@ -1081,3 +1081,31 @@ export const signInLimit = pgTable(
   },
   (table) => [index("sign_in_limit_used_until_idx").on(table.usedUntil)],
 );
+
+// Who changed who may do what, bank details and API keys, and who exported data
+// (modules/history, #7250). Rows are only ever added, in the same transaction
+// as the change itself, and removed once they are two years old. A row without a
+// business is an action of a platform admin. old_value, new_value and target are
+// short readable texts, never a secret: bank details as their last four
+// characters, an API key as its name.
+export const securityEvent = pgTable(
+  "security_event",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // Insertion order, for rows written within the same moment.
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    businessId: uuid("business_id").references(() => business.id, { onDelete: "cascade" }),
+    actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
+    action: text("action").notNull(),
+    targetUserId: text("target_user_id").references(() => user.id, { onDelete: "set null" }),
+    target: text("target"),
+    oldValue: text("old_value"),
+    newValue: text("new_value"),
+    ipAddress: text("ip_address"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("security_event_business_id_seq_idx").on(table.businessId, table.seq),
+    index("security_event_created_at_idx").on(table.createdAt),
+  ],
+);

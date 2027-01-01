@@ -1,6 +1,7 @@
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 
-import { publicErrorMessage } from "@/server/trpc/errors";
+import { logError } from "@/lib/log-error";
+import { isUnexpectedError } from "@/server/trpc/errors";
 import { createTRPCContext } from "@/server/trpc/init";
 import { appRouter } from "@/server/trpc/routers/_app";
 
@@ -27,11 +28,11 @@ const handler = (req: Request) => {
     req,
     router: appRouter,
     createContext: () => createTRPCContext({ headers: req.headers }),
-    onError({ error, path }) {
+    onError({ error, path, ctx }) {
       // The client only sees a generic message for internal errors (see
       // server/trpc/errors.ts), so keep the real one in the server log.
-      if (publicErrorMessage(error) !== error.message) {
-        console.error(`tRPC ${path ?? "?"} failed:`, error.cause ?? error);
+      if (isUnexpectedError(error)) {
+        logError(`tRPC ${path ?? "?"}`, error, ctx?.session?.user.id);
       }
     },
   });

@@ -16,6 +16,8 @@ import {
   ibanSchema,
   peppolIdSchema,
 } from "@/lib/einvoice-codes";
+import { lastFour } from "@/modules/history/service";
+import { withHistory } from "@/server/history";
 import { getUserBusinesses, setActiveBusiness } from "@/server/membership";
 import { cleanLogo, NEW_LOGO_LIMITS } from "@/server/pdf/logo-image";
 import {
@@ -292,44 +294,58 @@ export const businessRouter = createTRPCRouter({
           message: EINVOICING_EEA_ONLY_MESSAGE,
         });
       }
-      const [updated] = await db
-        .update(schema.business)
-        .set({
-          einvoicingEnabled: true,
-          postalAddress,
-          ...(input.iban !== undefined ? { iban: input.iban } : {}),
-          ...(input.bic !== undefined ? { bic: input.bic } : {}),
-          ...(input.contact !== undefined
-            ? { einvoiceContact: input.contact }
-            : {}),
-          ...(input.peppolId !== undefined ? { peppolId: input.peppolId } : {}),
-          ...(input.companyNumber !== undefined
-            ? {
-                companyNumber: input.companyNumber,
-                // Clearing the number clears its register too.
-                ...(input.companyNumber === null
-                  ? { companyNumberScheme: null }
-                  : {}),
-              }
-            : {}),
-          ...(input.companyNumberScheme !== undefined &&
-          input.companyNumber !== null
-            ? { companyNumberScheme: input.companyNumberScheme }
-            : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.business.id, ctx.businessId))
-        .returning({
-          einvoicingEnabled: schema.business.einvoicingEnabled,
-          postalAddress: schema.business.postalAddress,
-          iban: schema.business.iban,
-          bic: schema.business.bic,
-          einvoiceContact: schema.business.einvoiceContact,
-          peppolId: schema.business.peppolId,
-          companyNumber: schema.business.companyNumber,
-          companyNumberScheme: schema.business.companyNumberScheme,
-        });
-      return updated;
+      return withHistory(ctx, async (tx, record) => {
+        const [before] = await tx
+          .select({ iban: schema.business.iban, bic: schema.business.bic })
+          .from(schema.business)
+          .where(eq(schema.business.id, ctx.businessId))
+          .for("update");
+        const [updated] = await tx
+          .update(schema.business)
+          .set({
+            einvoicingEnabled: true,
+            postalAddress,
+            ...(input.iban !== undefined ? { iban: input.iban } : {}),
+            ...(input.bic !== undefined ? { bic: input.bic } : {}),
+            ...(input.contact !== undefined
+              ? { einvoiceContact: input.contact }
+              : {}),
+            ...(input.peppolId !== undefined ? { peppolId: input.peppolId } : {}),
+            ...(input.companyNumber !== undefined
+              ? {
+                  companyNumber: input.companyNumber,
+                  // Clearing the number clears its register too.
+                  ...(input.companyNumber === null
+                    ? { companyNumberScheme: null }
+                    : {}),
+                }
+              : {}),
+            ...(input.companyNumberScheme !== undefined &&
+            input.companyNumber !== null
+              ? { companyNumberScheme: input.companyNumberScheme }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.business.id, ctx.businessId))
+          .returning({
+            einvoicingEnabled: schema.business.einvoicingEnabled,
+            postalAddress: schema.business.postalAddress,
+            iban: schema.business.iban,
+            bic: schema.business.bic,
+            einvoiceContact: schema.business.einvoiceContact,
+            peppolId: schema.business.peppolId,
+            companyNumber: schema.business.companyNumber,
+            companyNumberScheme: schema.business.companyNumberScheme,
+          });
+        for (const field of ["iban", "bic"] as const) {
+          if (before[field] === updated[field]) continue;
+          await record(`bank.${field}_changed`, {
+            oldValue: lastFour(before[field]),
+            newValue: lastFour(updated[field]),
+          });
+        }
+        return updated;
+      });
     }),
 
   // Logo, brand colour and a short footer line for the invoice. Kept separate

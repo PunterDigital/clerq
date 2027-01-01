@@ -11,5 +11,7 @@ record and in logs), never swallowed.
   restarts, missed ticks and overlapping runs are all safe. The same sweep is
   reachable via `POST /api/cron/run` (token-guarded) for deployments that want
   an external scheduler instead.
+- `clean-up.ts` - removes what is kept for a limited time only (the history of
+  roles, bank details and downloads, after two years). Runs after each sweep.
 
 Reminders are still to come.

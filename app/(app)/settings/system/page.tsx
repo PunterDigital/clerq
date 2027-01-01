@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { getRequestMembership, getRequestSession } from "@/server/request-scope";
 import { caller } from "@/server/trpc/server";
 
-import { SystemAdminForm } from "../system-admin-form";
+import { UpdateChecksForm } from "@/components/update-checks-form";
 
 export const metadata: Metadata = {
   title: "System - Clerq",
@@ -20,17 +20,17 @@ export default async function SystemSettingsPage() {
   const canManageUpdates =
     membership?.permissions.has("settings.manageUpdates") ?? false;
   const systemSettings = canManageUpdates
-    ? await caller.system.settings()
+    ? await caller.system.businessSettings()
     : null;
 
-  // System Administration is owner/admin only and has nothing to show on the
-  // cloud instance - anyone else who reaches this route is sent back to General.
-  if (!systemSettings || systemSettings.isCloudInstance) {
+  // Owners and admins only, and only when the instance has no platform admin and
+  // isn't the cloud one - anyone else is sent back to General.
+  if (!systemSettings) {
     redirect("/settings");
   }
 
   return (
-    <SystemAdminForm
+    <UpdateChecksForm
       initial={{
         currentVersion: systemSettings.currentVersion,
         updateChecksEnabled: systemSettings.updateChecksEnabled,

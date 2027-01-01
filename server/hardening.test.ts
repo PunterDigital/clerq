@@ -4,7 +4,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { schema, setTestDb, type Db } from "@/db";
 import { createTestDatabase } from "@/db/testing";
@@ -440,6 +440,19 @@ describe("error messages", () => {
     expect(
       describeError(new TRPCError({ code: "INTERNAL_SERVER_ERROR", cause: dbError })),
     ).not.toMatch(/secret_column|Failed query/);
+  });
+
+  it("hide every other unexpected error too, and name it in the log", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const refused = new Error("connect ECONNREFUSED 10.0.0.5:5432");
+    expect(publicErrorMessage(refused)).toBe("Something went wrong");
+    expect(
+      publicErrorMessage(new TRPCError({ code: "INTERNAL_SERVER_ERROR", cause: refused })),
+    ).toBe("Something went wrong");
+    expect(describeError(refused)).toBe("Something went wrong");
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toContain("10.0.0.5:5432");
+    log.mockRestore();
   });
 
   it("keep our own messages", () => {
