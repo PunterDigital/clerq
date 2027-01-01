@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { mcp } from "better-auth/plugins";
 
 import { getDb, schema } from "@/db";
@@ -88,12 +88,22 @@ async function signInKeyFor(ctx: HookContext, email: string) {
   );
 }
 
-// A limit on password tries for each account, next to Better Auth's own limit
-// for each IP address (#7263, server/sign-in-limit.ts).
-async function limitSignIn(ctx: HookContext) {
+// Whose password this request tries, or null when it tries none.
+async function passwordTriedFor(ctx: HookContext): Promise<string | null> {
+  if (ctx.path === "/change-password") {
+    return (await getSessionFromCtx(ctx))?.user.email ?? null;
+  }
   const email: unknown = ctx.body?.email;
   // Not text: Better Auth refuses it, and no password is checked.
-  if (ctx.path !== "/sign-in/email" || typeof email !== "string") return;
+  return ctx.path === "/sign-in/email" && typeof email === "string" ? email : null;
+}
+
+// A limit on password tries for each account, next to Better Auth's own limit
+// for each IP address (#7263, server/sign-in-limit.ts). The current password on
+// Settings -> Account counts too (#7209).
+async function limitPasswordTries(ctx: HookContext) {
+  const email = await passwordTriedFor(ctx);
+  if (email === null) return;
   const wait = await takeSignInTry(getDb(), await signInKeyFor(ctx, email));
   if (wait === 0) return;
   throw new APIError(
@@ -107,9 +117,9 @@ async function limitSignIn(ctx: HookContext) {
 }
 
 async function rememberSignIn(ctx: HookContext) {
-  const email: unknown = ctx.body?.email;
-  if (ctx.path !== "/sign-in/email" || typeof email !== "string") return;
-  if (!ctx.context.newSession) return; // wrong password
+  if (ctx.path !== "/sign-in/email" && ctx.path !== "/change-password") return;
+  const email = ctx.context.newSession?.user.email;
+  if (!email) return; // wrong password
   const key = await signInKeyFor(ctx, email);
   await clearSignInTries(getDb(), key);
   if (key.startsWith("device:")) return;
@@ -125,7 +135,7 @@ async function rememberSignIn(ctx: HookContext) {
 // Better Auth takes one hook for each moment. The parts are plain functions: a
 // middleware that calls another middleware loses its answer and its cookies.
 const beforeRequest = createAuthMiddleware(async (ctx) => {
-  await limitSignIn(ctx);
+  await limitPasswordTries(ctx);
   return guardMcpOAuth(ctx);
 });
 

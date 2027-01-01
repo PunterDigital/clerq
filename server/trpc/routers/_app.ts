@@ -1,4 +1,5 @@
 import { createTRPCRouter } from "../init";
+import { accountRouter } from "./account";
 import { adminRouter } from "./admin";
 import { apiKeysRouter } from "./api-keys";
 import { businessRouter } from "./business";
@@ -20,6 +21,7 @@ import { timeRouter } from "./time";
 
 export const appRouter = createTRPCRouter({
   health: healthRouter,
+  account: accountRouter,
   business: businessRouter,
   clients: clientsRouter,
   projects: projectsRouter,

@@ -170,6 +170,19 @@ export const authedProcedure = sessionProcedure.use(({ ctx, next }) => {
   return next({ ctx });
 });
 
+// What belongs to the person rather than to a business, such as their sessions
+// and connected apps. Browser sessions only: neither an API key nor a connected
+// AI app may look at it or change it.
+export const browserProcedure = authedProcedure.use(({ ctx, next }) => {
+  if (ctx.connection) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "A connected app can't manage your account",
+    });
+  }
+  return next({ ctx });
+});
+
 // The tenancy boundary: every business-scoped procedure derives business_id
 // from the caller's active membership, never from client input. The active
 // business is the one the user has switched to (their userActiveBusiness
