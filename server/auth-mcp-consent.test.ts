@@ -9,8 +9,10 @@ import { GET as authorizationServerMetadata } from "@/app/.well-known/oauth-auth
 import { GET as protectedResourceMetadata } from "@/app/.well-known/oauth-protected-resource/route";
 import { POST as mcpRoute } from "@/app/api/mcp/route";
 
+import { takeRateLimit } from "./api/v1";
 import { getAuth } from "./auth";
 import { createClerqCaller, mcpContextForUser } from "./mcp/caller";
+import { removeUnusedApps } from "./mcp/connections";
 import { getConsentRequest } from "./mcp/consent-request";
 
 // #5579: the MCP authorize endpoint must never hand a code straight to a
@@ -149,6 +151,27 @@ describe("redirect addresses that could run script on Clerq", () => {
     const res = await register(uris);
     expect(res.status).toBeLessThan(300);
     expect(await res.json()).toMatchObject({ redirect_uris: uris });
+  });
+
+  it.each([
+    ["a long name", { client_name: "x".repeat(201) }],
+    ["a long address", { redirect_uris: [`https://a.example/${"x".repeat(2_000)}`] }],
+    ["many addresses", { redirect_uris: Array(21).fill("https://a.example/cb") }],
+    ["a lot of anything else", { metadata: { text: "x".repeat(20_000) } }],
+  ])("registration refuses %s (#7213)", async (_, extra) => {
+    const before = await db.$count(schema.oauthApplication);
+    const res = await call("/mcp/register", {
+      method: "POST",
+      body: {
+        redirect_uris: ["https://a.example/cb"],
+        token_endpoint_auth_method: "none",
+        client_name: "Claude",
+        ...extra,
+      },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "invalid_client_metadata" });
+    expect(await db.$count(schema.oauthApplication)).toBe(before);
   });
 
   it("an app registered before the check gets no further than authorize", async () => {
@@ -469,6 +492,48 @@ describe("what a connected app may do", () => {
       await expect(as(mine.userId).connections.disconnect({ clientId })).rejects.toMatchObject({
         code: "NOT_FOUND",
       });
+    });
+
+    it("is limited like an API key, per person (#7213)", async () => {
+      const { tokens, userId } = await connect(OFFLINE);
+      const other = await connect(OFFLINE);
+      for (let i = 0; i < 120; i += 1) takeRateLimit(`user:${userId}`);
+      expect(await mcpStatus(tokens.access_token)).toBe(429);
+      expect(await mcpStatus(other.tokens.access_token)).not.toBe(429);
+    });
+
+    it("an app nobody connected for 30 days is removed, others stay (#7213)", async () => {
+      const { userId } = await connect(OFFLINE);
+      const old = new Date(Date.now() - 31 * 86_400_000);
+      const app = (id: string, updatedAt: Date) => ({
+        id,
+        name: id,
+        clientId: id,
+        redirectUrls: EVIL,
+        type: "public",
+        updatedAt,
+      });
+      await db
+        .insert(schema.oauthApplication)
+        .values([app("unused-old", old), app("unused-new", new Date())]);
+      await db
+        .update(schema.oauthApplication)
+        .set({ updatedAt: old })
+        .where(eq(schema.oauthApplication.clientId, clientId));
+      const ids = async () =>
+        (await db.select().from(schema.oauthApplication)).map((row) => row.clientId);
+
+      await removeUnusedApps(db);
+      expect(await ids()).toEqual(expect.arrayContaining([clientId, "unused-new"]));
+      expect(await ids()).not.toContain("unused-old");
+
+      // Disconnecting starts the 30 days again.
+      await as(userId).connections.disconnect({ clientId });
+      const [row] = await db
+        .select()
+        .from(schema.oauthApplication)
+        .where(eq(schema.oauthApplication.clientId, clientId));
+      expect(row.updatedAt?.getTime()).toBeGreaterThan(old.getTime());
     });
 
     it("an app or an API key can't manage connections", async () => {

@@ -1,16 +1,18 @@
 import { PGlite } from "@electric-sql/pglite";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { strFromU8, unzipSync } from "fflate";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { schema, setTestDb, type Db } from "@/db";
 import { createTestDatabase } from "@/db/testing";
+import { MAX_BATCH_SIZE, MAX_LIST_ROWS } from "@/lib/limits";
 import type { AppSession } from "@/server/session";
 
 import type { Session } from "./auth";
 import { createCallerFactory } from "./trpc/init";
 import { appRouter } from "./trpc/routers/_app";
-import { resetUsage } from "./usage-limit";
+import { creditNoteInputSchema, lineInputSchema } from "./trpc/routers/invoices";
+import { requestLimits, resetUsage, takeUse } from "./usage-limit";
 
 // The limits per person and per business, through the real router and download
 // routes on PGlite. The browser session is stubbed.
@@ -287,5 +289,81 @@ describe("receipt storage and bulk downloads (#7282)", () => {
     const again = await receipts.GET(receiptsRequest());
     expect(again.status).toBe(200);
     await again.body?.cancel();
+  }, 30_000);
+});
+
+describe("requests, batches and lengths (#7213)", () => {
+  const trpc = async (path: string, input: unknown, batch = false) => {
+    const { GET } = await import("@/app/api/trpc/[trpc]/route");
+    const query = new URLSearchParams({ input: JSON.stringify(input) });
+    if (batch) query.set("batch", "1");
+    return GET(new Request(`http://localhost/api/trpc/${path}?${query}`));
+  };
+
+  it("answers 429 after 600 requests in a minute, per person", async () => {
+    signedIn = sessionFor("olive");
+    expect((await trpc("clients.list", { json: {} })).status).toBe(200);
+    for (let i = 1; i < 600; i += 1) takeUse(requestLimits("trpc", "olive"));
+
+    const refused = await trpc("clients.list", { json: {} });
+    expect(refused.status).toBe(429);
+    expect(await refused.text()).toContain("Too many requests - try again in 1 minute");
+
+    signedIn = sessionFor("mike");
+    expect((await trpc("clients.list", { json: {} })).status).toBe(200);
+  });
+
+  it("takes a batch of up to 20 calls", async () => {
+    signedIn = sessionFor("olive");
+    const batch = (size: number) =>
+      trpc(
+        Array.from({ length: size }, () => "clients.list").join(","),
+        Object.fromEntries(Array.from({ length: size }, (_, i) => [i, { json: {} }])),
+        true,
+      );
+    expect((await batch(MAX_BATCH_SIZE)).status).toBe(200);
+    expect((await batch(MAX_BATCH_SIZE + 1)).status).toBe(400);
+  });
+
+  it("answers 429 after 120 files in a minute", async () => {
+    signedIn = sessionFor("olive");
+    const receipts = await import("@/app/api/expenses/receipts/route");
+    for (let i = 0; i < 120; i += 1) takeUse(requestLimits("file", "olive"));
+    const refused = await receipts.GET(new Request("http://localhost/api/expenses/receipts"));
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+
+  it("refuses searches, amounts and lines longer than anyone types", async () => {
+    const olive = callerFor("olive");
+    const search = "x".repeat(201);
+    const invoiceId = crypto.randomUUID();
+    const badRequest = { code: "BAD_REQUEST" };
+    await expect(olive.clients.list({ search })).rejects.toMatchObject(badRequest);
+    await expect(olive.expenses.list({ search })).rejects.toMatchObject(badRequest);
+    await expect(olive.invoices.list({ search })).rejects.toMatchObject(badRequest);
+    await expect(olive.projects.list({ search })).rejects.toMatchObject(badRequest);
+    await expect(olive.tasks.search({ search })).rejects.toMatchObject(badRequest);
+    expect(await olive.clients.list({ search: "x".repeat(200) })).toEqual([]);
+
+    const line = (description: string, amountMajor: string) =>
+      lineInputSchema.safeParse({ description, amountMajor }).success;
+    expect(line("x".repeat(10_000), "1500.00")).toBe(true);
+    expect(line("x".repeat(10_001), "1500.00")).toBe(false);
+    expect(line("Work", "1".repeat(41))).toBe(false);
+    expect(
+      creditNoteInputSchema.safeParse({
+        invoiceId,
+        lines: [{ invoiceLineId: crypto.randomUUID(), amountMajor: "1".repeat(41) }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("a list answers with at most 10,000 rows", async () => {
+    await db.execute(sql`
+      insert into client (business_id, name)
+      select ${bizId}::uuid, 'Many ' || n from generate_series(1, ${MAX_LIST_ROWS + 5}) n
+    `);
+    expect(await callerFor("olive").clients.list({ search: "Many" })).toHaveLength(MAX_LIST_ROWS);
   }, 30_000);
 });

@@ -70,7 +70,8 @@ Errors are JSON with an HTTP status:
 
 List endpoints return `{ "data": [...], "nextCursor": "..." }`. Pass
 `?limit=` (1 to 200, default 50) and, for the next page, `?cursor=` with the
-previous `nextCursor`. `nextCursor` is `null` on the last page.
+previous `nextCursor`. `nextCursor` is `null` on the last page. A list goes up to
+10,000 rows in total.
 
 ## Requests
 

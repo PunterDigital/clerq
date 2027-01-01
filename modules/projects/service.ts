@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { Db } from "@/db";
 import { schema } from "@/db";
+import { MAX_LIST_ROWS } from "@/lib/limits";
 import { likeContains } from "@/lib/search";
 
 // Same tenancy contract as modules/clients: every query carries the
@@ -83,7 +84,8 @@ export async function listProjects(
     .from(schema.project)
     .innerJoin(schema.client, eq(schema.project.clientId, schema.client.id))
     .where(and(...filters))
-    .orderBy(desc(schema.project.createdAt));
+    .orderBy(desc(schema.project.createdAt))
+    .limit(MAX_LIST_ROWS);
 }
 
 export async function getProject(db: Db, businessId: string, projectId: string) {

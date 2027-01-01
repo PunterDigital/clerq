@@ -8,6 +8,7 @@ import {
   unitCodeSchema,
   vatexCodeSchema,
 } from "@/lib/einvoice-codes";
+import { MAX_AMOUNT_LENGTH, MAX_LINE_DESCRIPTION, searchSchema } from "@/lib/limits";
 import {
   CREDIT_NOTE_PREFIX_PATTERN,
   getCreditNote,
@@ -66,7 +67,7 @@ export const creditNoteInputSchema = z.object({
     .array(
       z.object({
         invoiceLineId: z.string().uuid(),
-        amountMajor: z.string().trim().min(1),
+        amountMajor: z.string().trim().min(1).max(MAX_AMOUNT_LENGTH),
       }),
     )
     .min(1)
@@ -151,10 +152,11 @@ export const generateFromTimeSchema = z.object({
 });
 
 export const lineInputSchema = z.object({
-  description: z.string().trim().min(1),
+  description: z.string().trim().min(1).max(MAX_LINE_DESCRIPTION),
   amountMajor: z
     .string()
     .trim()
+    .max(MAX_AMOUNT_LENGTH)
     .regex(/^\d+(\.\d+)?$/, "Enter a plain amount like 1500 or 1500.00"),
   // UN/ECE Rec 20 unit code. Left out: C62 for a new line; on an edit the
   // stored code stays, unless the amount changes (then C62).
@@ -163,7 +165,7 @@ export const lineInputSchema = z.object({
 
 export const invoicesRouter = createTRPCRouter({
   list: permissionProcedure("invoices.view")
-    .input(z.object({ search: z.string().optional() }).optional())
+    .input(z.object({ search: searchSchema.optional() }).optional())
     .query(({ ctx, input }) =>
       listInvoices(getDb(), ctx.businessId, undefined, {
         search: input?.search,

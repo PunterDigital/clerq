@@ -17,6 +17,7 @@ import { z } from "zod";
 import type { Db } from "@/db";
 import { schema } from "@/db";
 import { dataUrlMatchesContent } from "@/lib/file-type";
+import { MAX_LIST_ROWS } from "@/lib/limits";
 import { likeContains } from "@/lib/search";
 
 import { assertReceiptFits } from "./storage";
@@ -139,7 +140,8 @@ export async function listExpenses(
     .from(schema.expense)
     .where(and(...filters))
     // Newest cost first; created_at breaks ties for same-day entries.
-    .orderBy(desc(schema.expense.incurredAt), desc(schema.expense.createdAt));
+    .orderBy(desc(schema.expense.incurredAt), desc(schema.expense.createdAt))
+    .limit(MAX_LIST_ROWS);
   const tags = await tagsForExpenses(
     db,
     businessId,

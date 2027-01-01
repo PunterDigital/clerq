@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { getDb } from "@/db";
+import { searchSchema } from "@/lib/limits";
 import { hideProjectPrices } from "@/modules/authz/visibility";
 import {
   createProject,
@@ -26,7 +27,7 @@ export const projectsRouter = createTRPCRouter({
       z
         .object({
           clientId: z.string().uuid().optional(),
-          search: z.string().optional(),
+          search: searchSchema.optional(),
         })
         .optional(),
     )

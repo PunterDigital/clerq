@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { getDb } from "@/db";
 import { dataUrlMatchesContent } from "@/lib/file-type";
+import { searchSchema } from "@/lib/limits";
 import {
   isReceiptScanConfigured,
   ReceiptScanError,
@@ -151,7 +152,7 @@ export const expensesRouter = createTRPCRouter({
       z
         .object({
           status: expenseStatusSchema.optional(),
-          search: z.string().optional(),
+          search: searchSchema.optional(),
           // Match any of these tags.
           tagIds: tagIdsSchema.optional(),
         })

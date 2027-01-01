@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { Db } from "@/db";
 import { schema } from "@/db";
+import { MAX_LIST_ROWS } from "@/lib/limits";
 import { toEffectiveHourlyMinor } from "@/modules/billing/money";
 
 // Time tracking. Tenancy contract as everywhere: businessId scopes every
@@ -344,7 +345,8 @@ export async function listEntriesForTask(
         eq(schema.timeEntry.taskId, taskId),
       ),
     )
-    .orderBy(desc(schema.timeEntry.startedAt));
+    .orderBy(desc(schema.timeEntry.startedAt))
+    .limit(MAX_LIST_ROWS);
 }
 
 // Closed entries for one user in [from, to), joined with task/project/
@@ -383,7 +385,8 @@ export async function listEntriesBetween(
         lt(schema.timeEntry.startedAt, to),
       ),
     )
-    .orderBy(asc(schema.timeEntry.startedAt));
+    .orderBy(asc(schema.timeEntry.startedAt))
+    .limit(MAX_LIST_ROWS);
 }
 
 // Notes on entries ("during this time I did X") - editable after the

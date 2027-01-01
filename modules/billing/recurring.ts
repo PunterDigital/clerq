@@ -15,6 +15,7 @@ import { and, asc, count, eq, lte, notExists } from "drizzle-orm";
 import type { Db } from "@/db";
 import { schema } from "@/db";
 import { lockForBusiness } from "@/db/lock";
+import { MAX_LIST_ROWS } from "@/lib/limits";
 import { logError } from "@/lib/log-error";
 
 import { issueInvoice } from "./invoices";
@@ -415,7 +416,8 @@ export async function listSchedules(db: Db, businessId: string) {
       eq(schema.invoiceSchedule.clientId, schema.client.id),
     )
     .where(eq(schema.invoiceSchedule.businessId, businessId))
-    .orderBy(asc(schema.invoiceSchedule.name));
+    .orderBy(asc(schema.invoiceSchedule.name))
+    .limit(MAX_LIST_ROWS);
 
   // The per-schedule template total, summed in JS - a business has a handful
   // of schedules, not thousands, so a second small read beats a grouped join.
@@ -458,7 +460,8 @@ export async function listGeneratedInvoices(
         eq(schema.invoice.scheduleId, scheduleId),
       ),
     )
-    .orderBy(schema.invoice.createdAt);
+    .orderBy(schema.invoice.createdAt)
+    .limit(MAX_LIST_ROWS);
 }
 
 // Inserts one draft invoice for an occurrence: the schedule's tax setup and
