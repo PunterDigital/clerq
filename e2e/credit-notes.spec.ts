@@ -170,7 +170,13 @@ test("a partial credit note, then the rest, closes the invoice as credited", asy
 test("an invoice sent as an e-invoice can't be voided, and the prefix comes from Settings", async ({ page }) => {
   await page.goto("/settings");
   await page.getByLabel("Credit note prefix").fill("CR/");
+  // The preview below follows the typing, so only the server's answer says that
+  // the prefix is stored. A reload before that can cancel the save.
+  const saved = page.waitForResponse((response) =>
+    response.url().includes("invoices.configureCreditNotePrefix"),
+  );
   await page.getByRole("button", { name: "Save prefix" }).click();
+  expect((await saved).ok()).toBe(true);
   await expect(page.getByText(/Credit notes have their own numbers: CR\/\d{4}-0001/)).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Credit note prefix")).toHaveValue("CR/");
