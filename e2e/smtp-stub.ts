@@ -57,10 +57,11 @@ export async function startSmtpStub(port = 0) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { mails } = await startSmtpStub(Number(process.env.SMTP_STUB_PORT));
-  createHttpServer((req, res) => {
-    const to = new URL(req.url ?? "/", "http://stub").searchParams.get("to");
-    res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify(mails.filter((mail) => !to || mail.to.includes(to))));
-  }).listen(Number(process.env.SMTP_STUB_HTTP_PORT), "127.0.0.1");
+  void startSmtpStub(Number(process.env.SMTP_STUB_PORT)).then(({ mails }) => {
+    createHttpServer((req, res) => {
+      const to = new URL(req.url ?? "/", "http://stub").searchParams.get("to");
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(mails.filter((mail) => !to || mail.to.includes(to))));
+    }).listen(Number(process.env.SMTP_STUB_HTTP_PORT), "127.0.0.1");
+  });
 }
