@@ -11,7 +11,8 @@ export type UsageLimit = {
 };
 
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 const windows = new Map<string, { count: number; endsAt: number }>();
 
@@ -52,6 +53,14 @@ export function scanLimits(userId: string, businessId: string): UsageLimit[] {
     { key: `scan:user:${userId}`, max: SCANS_PER_USER, windowMs: 10 * MINUTE },
     { key: `scan:business:${businessId}`, max: SCANS_PER_BUSINESS, windowMs: DAY },
   ];
+}
+
+// Far above what a person types in; the site, the API and connected AI apps
+// count together (#8354).
+export const EXPENSES_PER_HOUR = 300;
+
+export function newExpenseLimits(userId: string): UsageLimit[] {
+  return [{ key: `expense:user:${userId}`, max: EXPENSES_PER_HOUR, windowMs: HOUR }];
 }
 
 // Bulk downloads read everything a business has stored (#7282). A year of

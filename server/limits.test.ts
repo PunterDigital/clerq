@@ -100,6 +100,42 @@ describe("receipt scans (#7307)", () => {
   }, 30_000);
 });
 
+describe("new expenses (#8354)", () => {
+  const taxi = {
+    description: "Taxi",
+    amountMinor: 1000,
+    currency: "EUR",
+    incurredAt: new Date("2026-03-10T00:00:00Z"),
+    receipt: null,
+  };
+
+  it("stops one person after 300 in an hour, also when they arrive together", async () => {
+    const olive = callerFor("olive");
+    const results = await Promise.allSettled(
+      Array.from({ length: 310 }, () => olive.expenses.create(taxi)),
+    );
+    const refused = results.filter((r) => r.status === "rejected");
+    expect(refused).toHaveLength(10);
+    expect(refused[0].reason).toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+      message: expect.stringContaining("you can add more in 1 hour"),
+    });
+    expect(await db.$count(schema.expense)).toBe(300);
+
+    // An API key of the same person counts along, a colleague doesn't.
+    const key = createCaller({
+      headers: new Headers(),
+      session: sessionFor("olive"),
+      apiKey: { id: "key", businessId: bizId, scope: "write" },
+    });
+    await expect(key.expenses.create(taxi)).rejects.toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+    });
+    expect((await callerFor("mike").expenses.create(taxi)).description).toBe("Taxi");
+    await db.delete(schema.expense);
+  }, 60_000);
+});
+
 describe("recurring invoices (#7288)", () => {
   const daysAgo = (n: number) => {
     const day = new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);

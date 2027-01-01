@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // No "X-Powered-By: Next.js" (#5584).
   poweredByHeader: false,
+  // The image optimizer only has our own logo to serve.
+  images: { localPatterns: [{ pathname: "/brand/**", search: "" }] },
   async headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];
   },

@@ -71,3 +71,13 @@ test("tRPC refuses a form-encoded mutation", async ({ page }) => {
   });
   expect(form.status()).toBe(415);
 });
+
+test("the image optimizer only serves the brand folder", async ({ page }) => {
+  const outside = await page.request.get("/_next/image?url=%2Fog.png&w=640&q=75");
+  expect(outside.status()).toBe(400);
+
+  await page.goto("/");
+  const logo = page.locator('img[src*="clerq-logo"]').first();
+  await expect(logo).toBeVisible();
+  expect(await logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+});
