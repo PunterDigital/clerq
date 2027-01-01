@@ -118,4 +118,8 @@ test("platform admins see their own list, others don't", async ({ page }) => {
     page.getByRole("listitem").filter({ hasText: "suspended the business History Studio: E2E" }),
   ).toBeVisible();
   await expect(page.getByText(keyName)).toHaveCount(0);
+
+  // Update checks are theirs too, and no longer in a business's settings (#7311).
+  await page.goto("/system-admin/settings");
+  await expect(page.getByLabel("Check for updates")).toBeVisible();
 });

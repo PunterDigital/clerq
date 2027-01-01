@@ -64,6 +64,14 @@ export async function isPlatformAdmin(db: Db, userId: string): Promise<boolean> 
   return !!row;
 }
 
+export async function hasPlatformAdmin(db: Db): Promise<boolean> {
+  const rows = await db
+    .select({ userId: schema.platformAdmin.userId })
+    .from(schema.platformAdmin)
+    .limit(1);
+  return rows.length > 0;
+}
+
 export async function listPlatformAdminIds(db: Db): Promise<string[]> {
   const rows = await db
     .select({ userId: schema.platformAdmin.userId })

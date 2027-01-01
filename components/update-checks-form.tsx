@@ -14,9 +14,13 @@ import {
 } from "@/components/ui/card";
 import { useTRPC } from "@/server/trpc/client";
 
-export function SystemAdminForm({
+// Shown to platform admins in System Administration, and on an instance without
+// one in Settings -> System (#7311).
+export function UpdateChecksForm({
   initial,
+  platformAdmin = false,
 }: {
+  platformAdmin?: boolean;
   initial: { currentVersion: string | null; updateChecksEnabled: boolean };
 }) {
   const router = useRouter();
@@ -26,7 +30,10 @@ export function SystemAdminForm({
   const [enabled, setEnabled] = useState(initial.updateChecksEnabled);
 
   const update = useMutation(
-    trpc.system.setUpdateChecksEnabled.mutationOptions({
+    (platformAdmin
+      ? trpc.system.setUpdateChecksEnabled
+      : trpc.system.setUpdateChecksEnabledByBusiness
+    ).mutationOptions({
       onSuccess: () => router.refresh(),
       onError: () => setEnabled(initial.updateChecksEnabled),
     }),
@@ -35,9 +42,9 @@ export function SystemAdminForm({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>System Administration</CardTitle>
+        <CardTitle>Updates</CardTitle>
         <CardDescription>
-          Instance-wide preferences for this self-hosted deployment
+          For this whole self-hosted instance
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">

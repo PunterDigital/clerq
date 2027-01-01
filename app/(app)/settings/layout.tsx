@@ -17,14 +17,12 @@ export default async function SettingsLayout({
     ? await getRequestMembership(session.user.id)
     : null;
 
-  // The System tab only exists on self-hosted deployments for callers who can
-  // manage instance updates - same gate the old single page used.
+  // The System tab only exists on a self-hosted instance without platform admins
+  // (they have System Administration), for callers who can manage updates.
   const canManageUpdates =
     membership?.permissions.has("settings.manageUpdates") ?? false;
-  const systemSettings = canManageUpdates
-    ? await caller.system.settings()
-    : null;
-  const showSystemTab = Boolean(systemSettings && !systemSettings.isCloudInstance);
+  const showSystemTab =
+    canManageUpdates && (await caller.system.businessSettings()) !== null;
 
   const tabs: SettingsTab[] = [
     { href: "/settings", label: "General" },

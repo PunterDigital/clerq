@@ -10,6 +10,7 @@ const items = [
   { href: "/system-admin/users", label: "Users" },
   { href: "/system-admin/businesses", label: "Businesses" },
   { href: "/system-admin/history", label: "History" },
+  { href: "/system-admin/settings", label: "Settings" },
 ] as const;
 
 export function SystemAdminNav() {
