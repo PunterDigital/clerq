@@ -5,7 +5,7 @@ import Link from "next/link";
 import { formatDate } from "@/lib/format";
 import { caller } from "@/server/trpc/server";
 
-import { Pager } from "../pager";
+import { Pager } from "@/components/pager";
 import { SearchForm } from "../search-form";
 
 export const metadata: Metadata = {

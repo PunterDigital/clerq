@@ -8,6 +8,7 @@ import { schema } from "@/db";
 import {
   assignableRoles,
   holdsAll,
+  ROLE_META,
   ROLES,
   sanitizePermissions,
   type Permission,
@@ -83,6 +84,7 @@ export async function getCustomRole(
   const [row] = await db
     .select({
       id: schema.businessRole.id,
+      name: schema.businessRole.name,
       permissions: schema.businessRole.permissions,
     })
     .from(schema.businessRole)
@@ -95,8 +97,35 @@ export async function getCustomRole(
   if (!row) return null;
   return {
     id: row.id,
+    name: row.name,
     permissions: sanitizePermissions((row.permissions as string[]) ?? []),
   };
+}
+
+// What a stored role is called, and what one member's role is called now.
+export function storedRoleName(role: StoredRole, customRoleName: string | null): string {
+  return role === "custom" ? (customRoleName ?? "a custom role") : ROLE_META[role].label;
+}
+
+export async function getMemberRoleName(
+  db: Db,
+  businessId: string,
+  userId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ role: schema.businessMember.role, customRoleName: schema.businessRole.name })
+    .from(schema.businessMember)
+    .leftJoin(
+      schema.businessRole,
+      eq(schema.businessMember.businessRoleId, schema.businessRole.id),
+    )
+    .where(
+      and(
+        eq(schema.businessMember.businessId, businessId),
+        eq(schema.businessMember.userId, userId),
+      ),
+    );
+  return row ? storedRoleName(row.role, row.customRoleName) : null;
 }
 
 type CustomRoleResult =

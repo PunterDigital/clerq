@@ -126,7 +126,7 @@ live.
 
 ## What is deliberately excluded
 
-Three business-scoped tables are intentionally left out, because they are not
+Four business-scoped tables are intentionally left out, because they are not
 the business's own data:
 
 - `user_active_business` - a per-user UI pointer (which business a user is
@@ -135,6 +135,8 @@ the business's own data:
   a platform administrator.
 - `api_key` - API key hashes and their access scope. They are credentials for
   this instance, not data, and an export file should never grant access.
+- `security_event` - the history of roles, bank details and downloads
+  (Settings → History). Only owners may see it, and admins can export too.
 
 Instance-level infrastructure (auth users/sessions, OAuth tokens, instance
 settings, platform-admin records) is likewise not part of a business export.

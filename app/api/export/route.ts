@@ -2,6 +2,7 @@ import { getDb } from "@/db";
 import { streamChunks } from "@/lib/chunk-stream";
 import { exportChunks, exportedBusinessName } from "@/modules/export/service";
 import { resolveDownloadAccess, tooManyDownloads } from "@/server/download-access";
+import { recordExport } from "@/server/history";
 
 // Download the caller's entire business as one portable JSON file - the
 // user-facing "export everything" action. It mirrors the tenancy and
@@ -44,6 +45,8 @@ export async function GET(req: Request): Promise<Response> {
   const businessName = await exportedBusinessName(db, businessId);
   const datePart = exportedAt.toISOString().slice(0, 10); // YYYY-MM-DD
   const filename = `clerq-export-${slugify(businessName ?? "business")}-${datePart}.json`;
+
+  await recordExport(req.headers, membership, "all data (JSON)");
 
   // Sent piece by piece: the receipts in it can add up to gigabytes (#7282).
   return new Response(streamChunks(exportChunks(db, businessId, { exportedAt })), {

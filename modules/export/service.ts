@@ -44,6 +44,9 @@ export const EXPORT_EXEMPT_TABLES = [
   // data, and are useless outside this instance. An export file is meant to
   // be carried around; it should not carry anything that grants access.
   "api_key",
+  // The history of roles, bank details and downloads, with IP addresses. Only
+  // owners may see it, and more people than owners may hold data.export.
+  "security_event",
 ] as const;
 
 // One exportable collection: the JSON key it lands under, the schema table it

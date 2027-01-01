@@ -36,6 +36,9 @@ export default async function SettingsLayout({
     ...(membership?.permissions.has("apiKeys.manage")
       ? [{ href: "/settings/api", label: "API" } as SettingsTab]
       : []),
+    ...(membership?.role === "owner"
+      ? [{ href: "/settings/history", label: "History" } as SettingsTab]
+      : []),
     ...(showSystemTab
       ? [{ href: "/settings/system", label: "System" } as SettingsTab]
       : []),

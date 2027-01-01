@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { getDb } from "@/db";
 import { createApiKey, listApiKeys, revokeApiKey } from "@/server/api-keys";
+import { withHistory } from "@/server/history";
 
 import { createTRPCRouter, permissionProcedure } from "../init";
 
@@ -31,18 +32,29 @@ export const apiKeysRouter = createTRPCRouter({
       }),
     )
     .mutation(({ ctx, input }) =>
-      createApiKey(getDb(), {
-        businessId: ctx.businessId,
-        userId: ctx.session.user.id,
-        name: input.name,
-        scope: input.scope,
+      withHistory(ctx, async (tx, record) => {
+        const created = await createApiKey(tx, {
+          businessId: ctx.businessId,
+          userId: ctx.session.user.id,
+          name: input.name,
+          scope: input.scope,
+        });
+        await record("api_key.created", {
+          target: input.name,
+          newValue: input.scope === "read" ? "read-only" : "read and write",
+        });
+        return created;
       }),
     ),
 
   revoke: manageKeys
     .input(z.object({ keyId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const revoked = await revokeApiKey(getDb(), ctx.businessId, input.keyId);
+      const revoked = await withHistory(ctx, async (tx, record) => {
+        const key = await revokeApiKey(tx, ctx.businessId, input.keyId);
+        if (key) await record("api_key.revoked", { target: key.name });
+        return key;
+      });
       if (!revoked) {
         throw new TRPCError({ code: "NOT_FOUND", message: "API key not found" });
       }

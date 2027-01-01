@@ -11,6 +11,7 @@ import {
   tooManyDownloads,
   wouldBeTooManyDownloads,
 } from "@/server/download-access";
+import { recordExport } from "@/server/history";
 import { invoiceArchive } from "@/server/invoice-archive";
 
 // GET /api/invoices/download?format=pdf|xml|csv&from=2026-01-01&to=2026-12-31
@@ -77,6 +78,12 @@ export async function GET(req: Request): Promise<Response> {
   if (check) return new Response(null, { status: 204 });
 
   const period = from || to ? `-${from ?? "start"}-to-${to ?? "today"}` : "";
+  await recordExport(
+    req.headers,
+    access,
+    `${documents.length} ${documents.length === 1 ? "invoice" : "invoices and credit notes"} (${format.toUpperCase()})`,
+  );
+
   const extension = format === "csv" ? "csv" : "zip";
   const chunks =
     format === "csv"

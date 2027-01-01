@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 
 import { getDb } from "@/db";
+import { runCleanUp } from "@/jobs/clean-up";
 import { runDueSchedules } from "@/modules/billing/recurring";
 
 // A token-guarded trigger for the recurring-invoice sweep, for deployments
@@ -30,5 +31,7 @@ export async function POST(req: Request): Promise<Response> {
     return new Response("Unauthorized", { status: 401 });
   }
   const summary = await runDueSchedules(getDb());
+  // The invoices are done: a clean-up that fails is tried again next time.
+  await runCleanUp(getDb()).catch((error) => console.error("[clean-up] failed", error));
   return Response.json(summary);
 }
