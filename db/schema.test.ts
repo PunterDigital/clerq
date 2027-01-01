@@ -26,6 +26,8 @@ import * as schema from "./schema";
 //   every business
 // - sign_in_limit counts password tries before anyone is signed in (#7263), so
 //   there is no business yet
+// - telemetry_install counts other Clerq installs (#8161) and holds nothing
+//   about a business
 const exemptTables = [
   "business",
   "user",
@@ -41,6 +43,7 @@ const exemptTables = [
   "impersonation",
   "fx_rate",
   "sign_in_limit",
+  "telemetry_install",
 ];
 
 const tables = Object.values(schema).filter((value) => is(value, PgTable));

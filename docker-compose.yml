@@ -54,6 +54,8 @@ services:
       CLERQ_CLIENT_IP_HEADER: ${CLERQ_CLIENT_IP_HEADER:-}
       # Receipt storage per business - see .env.example. Empty is no limit.
       CLERQ_RECEIPT_STORAGE_MB: ${CLERQ_RECEIPT_STORAGE_MB:-}
+      # The daily usage report - see .env.example. Set to 0 to switch it off.
+      CLERQ_TELEMETRY: ${CLERQ_TELEMETRY:-}
     depends_on:
       postgres:
         condition: service_healthy

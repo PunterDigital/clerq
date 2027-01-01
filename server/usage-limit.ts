@@ -82,6 +82,15 @@ export function downloadLimits(kind: DownloadKind, userId: string): UsageLimit[]
   ];
 }
 
+// The daily reports of other installs (#8161). Several installs can share one
+// address. The limit for all senders together bounds what is kept in memory.
+export function telemetryLimits(ip: string | null): UsageLimit[] {
+  return [
+    { key: `telemetry:ip:${ip ?? "unknown"}`, max: 20, windowMs: HOUR },
+    { key: "telemetry:all", max: 5_000, windowMs: HOUR },
+  ];
+}
+
 // "in 4 minutes", "in 1 hour": for the message someone sees at a limit.
 export function waitText(seconds: number): string {
   const minutes = Math.max(1, Math.ceil(seconds / 60));

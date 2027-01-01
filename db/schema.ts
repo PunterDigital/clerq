@@ -101,8 +101,35 @@ export const business = pgTable("business", {
 export const instanceSettings = pgTable("instance_settings", {
   id: text("id").primaryKey().default("singleton"),
   updateChecksEnabled: boolean("update_checks_enabled").notNull().default(true),
+  // The daily report to the Clerq project (server/telemetry/send.ts, #8161).
+  telemetryEnabled: boolean("telemetry_enabled").notNull().default(true),
+  telemetryDetails: boolean("telemetry_details").notNull().default(false),
+  installId: uuid("install_id"),
+  telemetryNextAt: timestamp("telemetry_next_at", { withTimezone: true }),
   ...timestamps,
 });
+
+// The reports of other installs, one row each (server/telemetry/receive.ts,
+// #8161). Filled on app.useclerq.net only. No IP addresses and nothing about
+// people or businesses. Removed 90 days after the last report.
+export const telemetryInstall = pgTable(
+  "telemetry_install",
+  {
+    installId: uuid("install_id").primaryKey(),
+    version: text("version").notNull(),
+    os: text("os"),
+    architecture: text("architecture"),
+    serverType: text("server_type"),
+    databaseVersion: text("database_version"),
+    users: text("users"),
+    firstSeenOn: date("first_seen_on").notNull().default(sql`current_date`),
+    lastSeenOn: date("last_seen_on").notNull().default(sql`current_date`),
+  },
+  (table) => [
+    index("telemetry_install_last_seen_on_idx").on(table.lastSeenOn),
+    index("telemetry_install_first_seen_on_idx").on(table.firstSeenOn),
+  ],
+);
 
 // Small teams from day one (ESC-3): users belong to one or more businesses
 // through memberships, never through a column on the auth user table.

@@ -344,6 +344,9 @@ const PUBLIC_ROUTES = [
   "api/v1/[...path]/route.ts",
   // The REST API's OpenAPI document: describes the endpoints, serves no data.
   "api/v1/openapi.json/route.ts",
+  // Takes other installs' daily reports on app.useclerq.net and is a 404
+  // everywhere else: answers no data (server/telemetry/telemetry.test.ts).
+  "api/telemetry/route.ts",
 ];
 
 describe("every URL in the app is accounted for", () => {

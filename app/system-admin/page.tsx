@@ -1,6 +1,7 @@
 import { Building2, Clock, ReceiptText, Users, Wallet } from "lucide-react";
 import type { Metadata } from "next";
 
+import { InstallTotalsSection } from "@/components/install-totals";
 import { formatMinutes, formatMoney } from "@/lib/format";
 import { caller } from "@/server/trpc/server";
 
@@ -45,7 +46,10 @@ function currencyTotals(totals: { currency: string; totalMinor: number }[]) {
 }
 
 export default async function SystemAdminOverviewPage() {
-  const stats = await caller.admin.stats();
+  const [stats, installs] = await Promise.all([
+    caller.admin.stats(),
+    caller.system.installTotals(),
+  ]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -94,6 +98,8 @@ export default async function SystemAdminOverviewPage() {
           sub={`${stats.expenseCount} ${stats.expenseCount === 1 ? "expense" : "expenses"} recorded`}
         />
       </div>
+
+      {installs ? <InstallTotalsSection totals={installs} /> : null}
     </div>
   );
 }

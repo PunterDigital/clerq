@@ -49,6 +49,13 @@ export function startRecurringScheduler(): void {
     } catch (err) {
       console.error("[clean-up] failed", err);
     }
+    try {
+      const { getDb } = await import("@/db");
+      const { sendDueReport } = await import("@/server/telemetry/send");
+      await sendDueReport(getDb());
+    } catch (err) {
+      console.error("[telemetry] failed", err);
+    }
   };
 
   setTimeout(tick, FIRST_TICK_DELAY_MS);
