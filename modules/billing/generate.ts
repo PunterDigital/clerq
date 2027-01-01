@@ -469,7 +469,10 @@ export async function generateLinesFromUnbilledTime(
       .innerJoin(schema.user, eq(schema.timeEntry.userId, schema.user.id))
       .where(and(...scope))
       // Logged order, so listed notes read as the work happened.
-      .orderBy(asc(schema.timeEntry.startedAt), asc(schema.timeEntry.id));
+      .orderBy(asc(schema.timeEntry.startedAt), asc(schema.timeEntry.id))
+      // Another draft being filled at this moment waits here, then no longer
+      // finds the time this one took (#7238).
+      .for("update", { of: schema.timeEntry });
 
     const result = groupTimeEntriesToLines({
       entries: rows.map((r) => ({
@@ -565,13 +568,19 @@ export async function generateLinesFromUnbilledTime(
       pairs.map((p) => sql`(${p.entryId}::uuid, ${p.lineId}::uuid)`),
       sql`, `,
     );
-    await tx.execute(sql`
+    const linked = (await tx.execute(sql`
       update "time_entry" set
         "invoice_line_id" = m.line_id,
         "updated_at" = now()
       from (values ${values}) as m(entry_id, line_id)
       where "time_entry"."id" = m.entry_id
-    `);
+        and "time_entry"."invoice_line_id" is null
+      returning "time_entry"."id"
+    `)) as { rows: unknown[] };
+    // Every hour on a line has to be linked to it, or nothing is saved.
+    if (linked.rows.length !== pairs.length) {
+      throw new Error("Time entries changed while the invoice was being filled");
+    }
 
     await recomputeInvoiceTotals(tx, businessId, inv.id);
     return {

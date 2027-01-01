@@ -105,6 +105,9 @@ jobs:
       - name: Invoice numbering is concurrency-safe
         run: pnpm exec tsx scripts/check-numbering-concurrency.ts
 
+      - name: Time is billed once, also by two invoices at the same moment
+        run: pnpm exec tsx scripts/check-billing-concurrency.ts
+
   # Browser smoke test of the production build against a seeded Postgres:
   # sign in as the demo user and walk the core flow (see e2e/).
   e2e:
