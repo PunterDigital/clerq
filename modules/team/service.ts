@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import { and, asc, eq, getTableColumns, inArray } from "drizzle-orm";
 import { z } from "zod";
@@ -247,15 +247,31 @@ export async function listMemberOverrides(db: Db, businessId: string) {
     .where(eq(schema.businessMemberPermission.businessId, businessId));
 }
 
-// Every invitation column but the token. The token is the credential for
-// joining with the invited role, so it never travels with a list by default.
+// An invitation's token is the credential for joining with its role. Only its
+// hash is stored, so the link can be shown when it is made and never again.
+export function hashInvitationToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function newInvitationLink() {
+  const token = randomBytes(24).toString("base64url");
+  return {
+    token,
+    stored: {
+      tokenHash: hashInvitationToken(token),
+      expiresAt: new Date(Date.now() + INVITE_TTL_DAYS * 24 * 3600 * 1000),
+    },
+  };
+}
+
+// Every invitation column but that hash, which is no use to anyone.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-const { token: _token, ...columnsWithoutToken } = getTableColumns(
+const { tokenHash: _tokenHash, ...columnsWithoutToken } = getTableColumns(
   schema.businessInvitation,
 );
 export const invitationColumns = columnsWithoutToken;
 
-// Pending invitations for the business, oldest first, without their tokens.
+// Pending invitations for the business, oldest first.
 export async function listPendingInvitations(db: Db, businessId: string) {
   return db
     .select(invitationColumns)
@@ -269,34 +285,42 @@ export async function listPendingInvitations(db: Db, businessId: string) {
     .orderBy(asc(schema.businessInvitation.createdAt));
 }
 
-// The join tokens of these pending invitations, by invitation id, for the
-// "Copy link" button. The caller decides which ids: only invitations whose role
-// the viewer could hand out themselves, or a manager could take an admin's
-// invitation and join with that role (#7195).
-export async function getInvitationTokens(
+export type PendingInvitation = Awaited<ReturnType<typeof listPendingInvitations>>[number];
+
+export async function getPendingInvitation(
   db: Db,
   businessId: string,
-  invitationIds: string[],
-): Promise<Map<string, string>> {
-  if (invitationIds.length === 0) return new Map();
-  const rows = await db
-    .select({
-      id: schema.businessInvitation.id,
-      token: schema.businessInvitation.token,
-    })
-    .from(schema.businessInvitation)
+  invitationId: string,
+): Promise<PendingInvitation | null> {
+  const pending = await listPendingInvitations(db, businessId);
+  return pending.find((invitation) => invitation.id === invitationId) ?? null;
+}
+
+// A new link for a pending invitation, valid for the full time again. The old
+// link stops working. The caller checks that the viewer could hand out the
+// role, or a manager could take an admin's invitation and join with it (#7195).
+export async function renewInvitationLink(
+  db: Db,
+  businessId: string,
+  invitationId: string,
+): Promise<{ token: string; expiresAt: Date } | null> {
+  const { token, stored } = newInvitationLink();
+  const [updated] = await db
+    .update(schema.businessInvitation)
+    .set({ ...stored, updatedAt: new Date() })
     .where(
       and(
         eq(schema.businessInvitation.businessId, businessId),
+        eq(schema.businessInvitation.id, invitationId),
         eq(schema.businessInvitation.status, "pending"),
-        inArray(schema.businessInvitation.id, invitationIds),
       ),
-    );
-  return new Map(rows.map((row) => [row.id, row.token]));
+    )
+    .returning({ expiresAt: schema.businessInvitation.expiresAt });
+  return updated ? { token, expiresAt: updated.expiresAt } : null;
 }
 
 type InviteResult =
-  | { ok: true; invitation: typeof schema.businessInvitation.$inferSelect }
+  | { ok: true; invitation: PendingInvitation & { token: string } }
   | { ok: false; reason: "already_member" | "already_invited" };
 
 export async function inviteMember(
@@ -323,7 +347,7 @@ export async function inviteMember(
     return { ok: false, reason: "already_invited" };
   }
 
-  const expiresAt = new Date(Date.now() + INVITE_TTL_DAYS * 24 * 3600 * 1000);
+  const { token, stored } = newInvitationLink();
   const [invitation] = await db
     .insert(schema.businessInvitation)
     .values({
@@ -331,12 +355,11 @@ export async function inviteMember(
       email,
       role: input.role,
       businessRoleId: input.businessRoleId ?? null,
-      token: randomBytes(24).toString("base64url"),
       invitedByUserId,
-      expiresAt,
+      ...stored,
     })
-    .returning();
-  return { ok: true, invitation };
+    .returning(invitationColumns);
+  return { ok: true, invitation: { ...invitation, token } };
 }
 
 export async function revokeInvitation(
@@ -448,7 +471,7 @@ export async function getInvitationPreview(db: Db, token: string) {
       schema.business,
       eq(schema.businessInvitation.businessId, schema.business.id),
     )
-    .where(eq(schema.businessInvitation.token, token));
+    .where(eq(schema.businessInvitation.tokenHash, hashInvitationToken(token)));
   if (!found) return null;
   const { businessId, businessRoleId, invitedByUserId, ...row } = found;
   if (row.status !== "pending" || row.expiresAt <= new Date()) {
@@ -479,7 +502,7 @@ export async function acceptInvitation(
   token: string,
 ): Promise<AcceptResult> {
   return db.transaction(async (tx) => {
-    const byToken = eq(schema.businessInvitation.token, token);
+    const byToken = eq(schema.businessInvitation.tokenHash, hashInvitationToken(token));
     const [sent] = await tx.select().from(schema.businessInvitation).where(byToken);
     if (!sent) return { ok: false, reason: "invalid" };
 

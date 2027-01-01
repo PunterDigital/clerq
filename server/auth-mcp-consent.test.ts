@@ -359,12 +359,13 @@ describe("what a connected app may do", () => {
       businessId,
       email: "new@t.dev",
       role: "admin",
-      token: `secret-link-${businessId}`,
+      tokenHash: `secret-link-${businessId}`,
       invitedByUserId: member.userId,
       expiresAt: new Date(Date.now() + 60_000),
     });
     const list = await tool(tokens.access_token, "list_team_members");
     expect(list.failed).toBe(false);
+    expect(list.text).toContain("new@t.dev");
     expect(list.text).not.toContain("secret-link");
   });
 

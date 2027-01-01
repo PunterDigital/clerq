@@ -267,6 +267,13 @@
       "when": 1798813316383,
       "tag": "0037_second_step",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798813443598,
+      "tag": "0038_hash_invitation_links",
+      "breakpoints": true
     }
   ]
 }
