@@ -66,6 +66,19 @@ export function isReadOnlyCaller(ctx: Pick<TRPCContext, "apiKey" | "connection">
   return ctx.apiKey?.scope === "read" || ctx.connection?.access === "read";
 }
 
+// Whether an app is calling (an API key, or a connected AI app) and not a person
+// in the browser. Where clients pay, and who owns the business, is for people
+// (#7278).
+export function isAppCaller(ctx: Pick<TRPCContext, "apiKey" | "connection">): boolean {
+  return Boolean(ctx.apiKey ?? ctx.connection);
+}
+
+export const BANK_DETAILS_IN_CLERQ_ONLY =
+  "An app can't change bank details (IBAN and BIC). Nothing was saved. Someone who may edit settings can change them in Clerq, under Settings -> E-invoicing.";
+
+export const OWNER_INVITE_IN_CLERQ_ONLY =
+  "An app can't invite an owner. Nobody was invited. An owner can do it in Clerq, under Settings -> Team, or you can invite this person as a member.";
+
 const databaseLoaders: AuthLoaders = {
   userSuspension: (userId) => getUserSuspension(getDb(), userId),
   activeMembership: (userId) => getActiveMembership(userId),

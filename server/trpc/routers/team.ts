@@ -42,7 +42,9 @@ import { getMembershipIn } from "@/server/membership";
 import {
   authedProcedure,
   createTRPCRouter,
+  isAppCaller,
   isReadOnlyCaller,
+  OWNER_INVITE_IN_CLERQ_ONLY,
   permissionProcedure,
   publicProcedure,
 } from "../init";
@@ -244,6 +246,9 @@ export const teamRouter = createTRPCRouter({
   invite: permissionProcedure("team.invite")
     .input(inviteInputSchema)
     .mutation(async ({ ctx, input }) => {
+      if (isAppCaller(ctx) && input.role === "owner") {
+        throw new TRPCError({ code: "FORBIDDEN", message: OWNER_INVITE_IN_CLERQ_ONLY });
+      }
       const resolved = await resolveAssignableRole(ctx, input.role);
       const result = await withHistory(ctx, async (tx, record) => {
         const invited = await inviteMember(tx, ctx.businessId, ctx.session.user.id, {
