@@ -16,6 +16,19 @@ const DAY = 24 * HOUR;
 
 const windows = new Map<string, { count: number; endsAt: number }>();
 
+// The seconds to wait until every limit has room again, 0 when they all do.
+// Counts nothing.
+export function secondsToWait(limits: readonly UsageLimit[], now = Date.now()): number {
+  let waitMs = 0;
+  for (const { key, max } of limits) {
+    const window = windows.get(key);
+    if (window && window.endsAt > now && window.count >= max) {
+      waitMs = Math.max(waitMs, window.endsAt - now);
+    }
+  }
+  return Math.ceil(waitMs / 1000);
+}
+
 // Counts one use against every limit, or against none when one of them is used
 // up. Returns 0 when it may go ahead, or else the seconds to wait.
 export function takeUse(limits: readonly UsageLimit[], now = Date.now()): number {
@@ -24,14 +37,8 @@ export function takeUse(limits: readonly UsageLimit[], now = Date.now()): number
       if (window.endsAt <= now) windows.delete(key);
     }
   }
-  let waitMs = 0;
-  for (const { key, max } of limits) {
-    const window = windows.get(key);
-    if (window && window.endsAt > now && window.count >= max) {
-      waitMs = Math.max(waitMs, window.endsAt - now);
-    }
-  }
-  if (waitMs > 0) return Math.ceil(waitMs / 1000);
+  const wait = secondsToWait(limits, now);
+  if (wait > 0) return wait;
 
   for (const { key, windowMs } of limits) {
     const window = windows.get(key);
@@ -64,8 +71,9 @@ export function newExpenseLimits(userId: string): UsageLimit[] {
 }
 
 // Bulk downloads read everything a business has stored (#7282). A year of
-// receipts, month by month, fits in one window.
-const DOWNLOADS = { receipts: 20, export: 5 } as const;
+// receipts, month by month, fits in one window, and so do a few years of
+// invoices in all three formats (#7928).
+const DOWNLOADS = { receipts: 20, export: 5, invoices: 10 } as const;
 export type DownloadKind = keyof typeof DOWNLOADS;
 
 export function downloadLimits(kind: DownloadKind, userId: string): UsageLimit[] {
