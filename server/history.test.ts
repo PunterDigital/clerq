@@ -131,17 +131,19 @@ describe("what a business's history records", () => {
     await as("newt").team.accept({ token: invite.token });
     await olive.team.removeMember({ userId: "newt" });
     const second = await olive.team.invite({ email: "x@t.dev", role: "viewer" });
+    const renewed = await olive.team.renewLink({ invitationId: second.id });
     await olive.team.revoke({ invitationId: second.id });
     expect(await history()).toEqual([
       `${OLIVE} withdrew the invitation of x@t.dev`,
+      `${OLIVE} made a new link for the invitation of x@t.dev`,
       `${OLIVE} invited x@t.dev as Viewer`,
       `${OLIVE} removed newt (newt@t.dev), who was Viewer`,
       "newt (newt@t.dev) joined the team as Viewer",
       `${OLIVE} invited newt@t.dev as Viewer`,
     ]);
-    expect(JSON.stringify(await db.select().from(schema.securityEvent))).not.toContain(
-      invite.token,
-    );
+    const stored = JSON.stringify(await db.select().from(schema.securityEvent));
+    expect(stored).not.toContain(invite.token);
+    expect(stored).not.toContain(renewed.token);
   });
 
   it("bank details, only their last four characters", async () => {

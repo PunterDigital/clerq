@@ -224,6 +224,9 @@ function createAuth() {
             sendVerificationMail(user.email, token, url),
         }
       : undefined,
+    // Clerq uses Google only to sign people in and never reads these tokens
+    // back. server/google-tokens.ts encrypts the ones stored before (#7233).
+    account: { encryptOAuthTokens: true },
     hooks: { before: beforeRequest, after: afterRequest },
     advanced: { ipAddress: clientIpOptions() },
     // Over HTTP this answers the whole token row, refresh token included, to

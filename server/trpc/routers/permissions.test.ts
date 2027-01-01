@@ -913,15 +913,30 @@ describe("role escalation guards (#5582)", () => {
       }
     });
 
-    // Which of the five invitations came with a token. All five must be listed.
+    // Which of the five invitations someone gets a new link for. All five must
+    // be listed, without a way in, and the button must match what the server does.
     async function linksFor(ctx: TRPCContext): Promise<Kind[]> {
       const { invitations } = await createCaller(ctx).team.list();
       return (Object.keys(emails) as Kind[]).filter((kind) => {
         const invitation = invitations.find((i) => i.email === emails[kind]);
         expect(invitation, `${kind} invitation is listed`).toBeDefined();
-        return Boolean(invitation?.token);
+        expect(JSON.stringify(invitation)).not.toMatch(/token/i);
+        return Boolean(invitation?.canRenewLink);
       });
     }
+
+    it("the server makes a new link by the same rule", async () => {
+      for (const actor of [owner, admin, manager, delegate]) {
+        const allowed = await linksFor(ctxFor(actor));
+        const { invitations } = await callerFor(actor).team.list();
+        for (const kind of Object.keys(emails) as Kind[]) {
+          const { id } = invitations.find((i) => i.email === emails[kind])!;
+          const renewed = callerFor(actor).team.renewLink({ invitationId: id });
+          if (allowed.includes(kind)) await expect(renewed).resolves.toHaveProperty("token");
+          else await expect(renewed).rejects.toMatchObject({ code: "FORBIDDEN" });
+        }
+      }
+    });
 
     it("gives everyone only the links for roles they could hand out", async () => {
       expect(await linksFor(ctxFor(owner))).toEqual([
