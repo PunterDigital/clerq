@@ -103,7 +103,7 @@ async function seedFullBusiness(
       businessId: biz.id,
       email: `invitee-${slug}@t.dev`,
       role: "member",
-      token: `token-${slug}`,
+      tokenHash: `token-${slug}`,
       invitedByUserId: ownerId,
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     })
@@ -425,7 +425,7 @@ describe("export credentials", () => {
     const exp = await exportBusinessData(db, businessA.businessId);
     const [invitation] = exp.data.invitations as Record<string, unknown>[];
     expect(invitation).toMatchObject({ email: "invitee-alpha@t.dev", role: "member" });
-    expect(invitation).not.toHaveProperty("token");
+    expect(invitation).not.toHaveProperty("tokenHash");
     expect(JSON.stringify(exp)).not.toContain("token-alpha");
   });
 });

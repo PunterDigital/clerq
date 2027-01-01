@@ -8,7 +8,9 @@ import { createTestDatabase } from "@/db/testing";
 import {
   acceptInvitation,
   getInvitationPreview,
+  hashInvitationToken,
   inviteMember,
+  renewInvitationLink,
   listMembers,
   listPendingInvitations,
   removeMember,
@@ -118,21 +120,43 @@ describe("team service (integration)", () => {
     });
   });
 
+  it("stores no usable link, and a new one replaces the old one (#7233)", async () => {
+    const created = await inviteMember(db, alpha.id, "owner-a", {
+      email: "lost-link@test.dev",
+      role: "member",
+    });
+    if (!created.ok) throw new Error("invite failed");
+    const { id, token } = created.invitation;
+    const [row] = await db
+      .select()
+      .from(schema.businessInvitation)
+      .where(eq(schema.businessInvitation.id, id));
+    expect(JSON.stringify(row)).not.toContain(token);
+    expect(await getInvitationPreview(db, row.tokenHash)).toBeNull();
+
+    const renewed = await renewInvitationLink(db, alpha.id, id);
+    expect(await getInvitationPreview(db, token)).toBeNull();
+    expect(await getInvitationPreview(db, renewed!.token)).toMatchObject({ valid: true });
+
+    expect(await renewInvitationLink(db, beta.id, id)).toBeNull();
+    await revokeInvitation(db, alpha.id, id);
+    expect(await renewInvitationLink(db, alpha.id, id)).toBeNull();
+  });
+
   it("treats an expired invite as invalid", async () => {
-    const [expired] = await db
+    await db
       .insert(schema.businessInvitation)
       .values({
         businessId: alpha.id,
         email: "late@test.dev",
         role: "member",
-        token: "expired-token-fixture",
+        tokenHash: hashInvitationToken("expired-token-fixture"),
         invitedByUserId: "owner-a",
         expiresAt: new Date(Date.now() - 1000),
-      })
-      .returning();
-    const preview = await getInvitationPreview(db, expired.token);
+      });
+    const preview = await getInvitationPreview(db, "expired-token-fixture");
     expect(preview?.valid).toBe(false);
-    expect(await acceptInvitation(db, "second-owner", expired.token)).toMatchObject({
+    expect(await acceptInvitation(db, "second-owner", "expired-token-fixture")).toMatchObject({
       ok: false,
       reason: "expired",
     });

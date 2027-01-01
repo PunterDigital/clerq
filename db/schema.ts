@@ -549,7 +549,9 @@ export const businessInvitation = pgTable(
     // Set only when role is "custom": the business-defined role the invitee
     // joins as. Copied onto their membership when they accept.
     businessRoleId: uuid("business_role_id").references(() => businessRole.id),
-    token: text("token").notNull().unique(),
+    // SHA-256 of the token in the link. The link itself is shown once, right
+    // after it is made, and can't be read back (#7233).
+    tokenHash: text("token").notNull().unique(),
     invitedByUserId: text("invited_by_user_id")
       .notNull()
       .references(() => user.id),
@@ -563,7 +565,7 @@ export const businessInvitation = pgTable(
   },
   (table) => [
     index("business_invitation_business_id_idx").on(table.businessId),
-    index("business_invitation_token_idx").on(table.token),
+    index("business_invitation_token_idx").on(table.tokenHash),
   ],
 );
 

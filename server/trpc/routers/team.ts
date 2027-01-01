@@ -18,8 +18,8 @@ import {
   deleteCustomRole,
   getCustomRole,
   getInvitationPreview,
-  getInvitationTokens,
   getMemberRoleName,
+  getPendingInvitation,
   inviteInputSchema,
   inviteMember,
   listCustomRoles,
@@ -31,6 +31,7 @@ import {
   setMemberPermission,
   setMemberRole,
   storedRoleName,
+  renewInvitationLink,
   revokeInvitation,
   updateCustomRole,
 } from "@/modules/team/service";
@@ -201,28 +202,17 @@ export const teamRouter = createTRPCRouter({
       )
       .map((role) => role.id);
 
-    // The link in an invitation joins with its role, so only someone who could
-    // hand out that role gets it (#7195). A read-only API key or AI app and a platform
-    // admin viewing as this user may look, never hold a way in.
+    // Who may make a new link for an invitation: the rule `renewLink` enforces.
     const assignable = assignableRoles(ctx.businessRole, ctx.permissions);
     const readOnlyViewer = Boolean(ctx.impersonation) || isReadOnlyCaller(ctx);
-    const tokens = await getInvitationTokens(
-      getDb(),
-      ctx.businessId,
-      readOnlyViewer
-        ? []
-        : pendingInvitations
-            .filter((invitation) =>
-              invitation.role === "custom"
-                ? invitation.businessRoleId !== null &&
-                  assignableCustomRoleIds.includes(invitation.businessRoleId)
-                : assignable.includes(invitation.role),
-            )
-            .map((invitation) => invitation.id),
-    );
     const invitations = pendingInvitations.map((invitation) => ({
       ...invitation,
-      token: tokens.get(invitation.id) ?? null,
+      canRenewLink:
+        !readOnlyViewer &&
+        (invitation.role === "custom"
+          ? invitation.businessRoleId !== null &&
+            assignableCustomRoleIds.includes(invitation.businessRoleId)
+          : assignable.includes(invitation.role)),
     }));
 
     const actionableUserIds: string[] = [];
@@ -279,6 +269,28 @@ export const teamRouter = createTRPCRouter({
         });
       }
       return result.invitation;
+    }),
+
+  // The link joins with the invitation's role, so only someone who could hand
+  // out that role gets one (#7195).
+  renewLink: permissionProcedure("team.invite")
+    .input(z.object({ invitationId: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const invitation = await getPendingInvitation(getDb(), ctx.businessId, input.invitationId);
+      if (invitation) {
+        await resolveAssignableRole(ctx, invitation.businessRoleId ?? invitation.role);
+      }
+      const link =
+        invitation &&
+        (await withHistory(ctx, async (tx, record) => {
+          const renewed = await renewInvitationLink(tx, ctx.businessId, invitation.id);
+          if (renewed) await record("invitation.link_renewed", { target: invitation.email });
+          return renewed;
+        }));
+      if (!link) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "No such pending invitation" });
+      }
+      return link;
     }),
 
   revoke: permissionProcedure("team.invite")

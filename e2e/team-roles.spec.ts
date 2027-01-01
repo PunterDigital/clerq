@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 import { Client } from "pg";
@@ -20,6 +20,9 @@ const leaverId = `e2e-roles-leaver-${tag}`;
 let demoUserId = "";
 let businessId = "";
 let previousActiveBusiness: string | null = null;
+
+// The database holds only the hash of the token in an invitation link (#7233).
+const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 
 async function withDb<T>(fn: (db: Client) => Promise<T>): Promise<T> {
   const db = new Client({ connectionString: process.env.DATABASE_URL });
@@ -100,6 +103,7 @@ test.afterAll(async () => {
 
 test("a manager's invite picker only offers roles within their own permissions", async ({
   page,
+  browser,
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -124,7 +128,21 @@ test("a manager's invite picker only offers roles within their own permissions",
   await expect(page.getByText(inviteEmail)).toBeVisible();
   await expect(page.getByText(/Clients only . expires/)).toBeVisible();
 
-  await expect(page.getByRole("button", { name: "Copy link" })).toHaveCount(1);
+  // The link shows once (#7233). A new one replaces it.
+  const link = page.getByTestId("invite-link");
+  const first = (await link.textContent())!;
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(link).toHaveCount(0);
+  await page.getByRole("button", { name: "New link" }).click();
+  await expect(link).toBeVisible();
+  const second = (await link.textContent())!;
+  expect(second).not.toBe(first);
+  const guest = await browser.newPage();
+  await guest.goto(first);
+  await expect(guest.getByText("Invite not found")).toBeVisible();
+  await guest.goto(second);
+  await expect(guest.getByText("Join Roles Studio").first()).toBeVisible();
+  await guest.close();
 
   // An invitation the owner made for an admin (#7195): the manager sees it,
   // but gets no link to join with it, on the page or from the server.
@@ -134,12 +152,12 @@ test("a manager's invite picker only offers roles within their own permissions",
     db.query(
       `insert into business_invitation (business_id, email, role, token, invited_by_user_id, expires_at)
        values ($1, $2, 'admin', $3, $4, now() + interval '7 days')`,
-      [businessId, adminInvitee, adminToken, ownerId],
+      [businessId, adminInvitee, hash(adminToken), ownerId],
     ),
   );
   await page.reload();
   await expect(page.getByText(adminInvitee)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Copy link" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "New link" })).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(2);
   expect(await page.content()).not.toContain(adminToken);
   const list = await page.request.get("/api/trpc/team.list");
@@ -185,7 +203,7 @@ test("a removed person's own invitation no longer works", async ({ page }) => {
     await db.query(
       `insert into business_invitation (business_id, email, role, token, invited_by_user_id, expires_at)
        values ($1, $2, 'member', $3, $4, now() + interval '7 days')`,
-      [businessId, invitee, token, leaverId],
+      [businessId, invitee, hash(token), leaverId],
     );
   });
 

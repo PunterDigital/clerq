@@ -1686,7 +1686,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     {
       title: "Invite team member",
       description:
-        "Invite someone to the business by email (owner only). Returns a shareable invite link to send them - there is no automatic email.",
+        "Invite someone to the business by email (owner only). Returns a shareable invite link to send them - there is no automatic email, and the link can't be looked up later.",
       inputSchema: {
         email: z.string().email().describe("The invitee's email address."),
         role: z

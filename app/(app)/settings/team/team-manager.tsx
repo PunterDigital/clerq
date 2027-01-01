@@ -44,8 +44,8 @@ type Invitation = {
   email: string;
   role: StoredRole;
   businessRoleId: string | null;
-  // Null when the viewer could not hand out this role: no link to copy.
-  token: string | null;
+  // False when the viewer could not hand out this role themselves.
+  canRenewLink: boolean;
   expiresAt: Date;
 };
 type Override = {
@@ -169,6 +169,40 @@ function currentRoleValue(member: {
   return member.role === "custom" ? (member.businessRoleId ?? "") : member.role;
 }
 
+// A join link, shown once: only its hash is stored (#7233).
+function InviteLink({ email, token, onDone }: { email: string; token: string; onDone: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const url = `${window.location.origin}/invite/${token}`;
+  return (
+    <div role="status" className="flex flex-col gap-2 rounded-md border px-3 py-2.5">
+      <p className="text-sm font-medium">
+        Copy the link for {email} now and send it to them. You won&apos;t see it again.
+      </p>
+      <code data-testid="invite-link" className="rounded-md bg-muted px-3 py-2 text-sm break-all">
+        {url}
+      </code>
+      <div className="flex gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            void navigator.clipboard.writeText(url).then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            })
+          }
+        >
+          {copied ? "Copied!" : "Copy link"}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function InviteCard({
   assignable,
   customRoles,
@@ -208,7 +242,14 @@ function InviteCard({
           for 7 days.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-col gap-4">
+        {invite.data ? (
+          <InviteLink
+            email={invite.data.email}
+            token={invite.data.token}
+            onDone={() => invite.reset()}
+          />
+        ) : null}
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -274,7 +315,8 @@ function PendingInvites({
       <CardHeader>
         <CardTitle>Pending invitations</CardTitle>
         <CardDescription>
-          Share the link with each person - they join once they accept.
+          They join once they open their link and accept. Lost a link? Make a new one: the old one
+          stops working.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
@@ -295,18 +337,18 @@ function InviteRow({
 }) {
   const router = useRouter();
   const trpc = useTRPC();
-  const [copied, setCopied] = useState(false);
 
+  const renew = useMutation(
+    trpc.team.renewLink.mutationOptions({ onSuccess: () => router.refresh() }),
+  );
   const revoke = useMutation(
     trpc.team.revoke.mutationOptions({ onSuccess: () => router.refresh() }),
   );
 
-  function copyLink() {
-    const url = `${window.location.origin}/invite/${invitation.token}`;
-    void navigator.clipboard.writeText(url).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
+  if (renew.data) {
+    return (
+      <InviteLink email={invitation.email} token={renew.data.token} onDone={() => renew.reset()} />
+    );
   }
 
   return (
@@ -317,10 +359,21 @@ function InviteRow({
           {roleLabel(invitation.role, invitation.businessRoleId, customRoles)} ·
           expires {formatDate(invitation.expiresAt)}
         </div>
+        {renew.error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {renew.error.message}
+          </p>
+        ) : null}
       </div>
-      {invitation.token ? (
-        <Button type="button" variant="outline" size="sm" onClick={copyLink}>
-          {copied ? "Copied!" : "Copy link"}
+      {invitation.canRenewLink ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={renew.isPending}
+          onClick={() => renew.mutate({ invitationId: invitation.id })}
+        >
+          New link
         </Button>
       ) : null}
       <Button
