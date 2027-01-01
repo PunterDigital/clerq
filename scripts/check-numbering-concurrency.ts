@@ -5,11 +5,13 @@
    and locally with: pnpm exec tsx --env-file-if-exists=.env scripts/check-numbering-concurrency.ts */
 
 import { getDb, schema } from "@/db";
+import { assertDemoDatabase } from "@/db/demo-guard";
 import { createDraftInvoice, issueInvoice } from "@/modules/billing/invoices";
 
 const PARALLEL = 10;
 
 async function main() {
+  assertDemoDatabase();
   const db = getDb();
 
   const [business] = await db

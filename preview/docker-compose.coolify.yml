@@ -52,6 +52,8 @@ services:
         pnpm seed:acme
     environment:
       DATABASE_URL: postgresql://clerq:${POSTGRES_PASSWORD:-clerq}@postgres:5432/clerq
+      # The seed refuses a database on another host unless told it is a demo one.
+      CLERQ_ALLOW_DEMO_SEED: "1"
       # Only needed so the seed's Better Auth sign-up can hash the demo password.
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-preview-secret-not-used-anywhere-real}
     depends_on:

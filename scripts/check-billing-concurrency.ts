@@ -7,6 +7,7 @@
 import { eq } from "drizzle-orm";
 
 import { getDb, schema } from "@/db";
+import { assertDemoDatabase } from "@/db/demo-guard";
 import { generateLinesFromUnbilledTime } from "@/modules/billing/generate";
 import { createDraftInvoice } from "@/modules/billing/invoices";
 
@@ -16,6 +17,7 @@ const ROUNDS = 5;
 const RATE_MINOR = 6000;
 
 async function main() {
+  assertDemoDatabase();
   const db = getDb();
   const userId = `billing-check-${process.pid}`;
   await db

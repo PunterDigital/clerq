@@ -11,6 +11,7 @@
 import { eq } from "drizzle-orm";
 
 import { getDb, schema } from "@/db";
+import { assertDemoDatabase } from "@/db/demo-guard";
 import { createClient } from "@/modules/clients/service";
 import { createProject } from "@/modules/projects/service";
 import { createTask } from "@/modules/projects/tasks-service";
@@ -22,6 +23,7 @@ export const DEMO_EMAIL = "demo@clerq.local";
 export const DEMO_PASSWORD = "clerq-demo";
 
 async function main() {
+  assertDemoDatabase();
   const db = getDb();
 
   const existing = await db

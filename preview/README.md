@@ -12,6 +12,11 @@ Coolify handles the whole lifecycle (build, URL, TLS, teardown) natively, so
 this repo only needs to describe the stack. That's [`docker-compose.coolify.yml`](./docker-compose.coolify.yml):
 app + Postgres + a one-shot seeder, giving each PR its own isolated database.
 
+> **Only build branches you trust.** A preview builds and runs the code of the
+> pull request on your server, before anyone has reviewed it. Use it for branches
+> of this repository or for authors you know, never for forks by strangers, and
+> run it on a separate host that holds no other data and no real secrets.
+
 ## Why this fits Clerq
 
 - **All state lives in Postgres** (receipts and logos are stored inline in the
@@ -25,7 +30,7 @@ app + Postgres + a one-shot seeder, giving each PR its own isolated database.
 ## One-time setup
 
 ### 1. Stand up Coolify
-Install Coolify on a fresh VPS (any provider; a small 4 GB box is plenty to
+Install Coolify on a separate, fresh VPS with nothing else on it (any provider; a small 4 GB box is plenty to
 start — each preview is ~150 MB for the app plus a small Postgres):
 
 ```bash
@@ -65,7 +70,11 @@ time** and for **preview deployments**):
 
 ### 4. Enable previews
 On the resource: **Preview Deployments → enable**, and turn on **Auto-stop on
-PR close** (removes the environment when the PR merges or closes). That's it.
+PR close** (removes the environment when the PR merges or closes).
+
+Keep previews to branches of this repository: leave the option that lets pull
+requests from the public or from forks deploy **off**. If your Coolify version
+has no such option, deploy each preview by hand after reading the pull request.
 
 Open a PR and within a few minutes Coolify comments the URL. Sign in with the
 seeded account: `owner@acme.test` / `acme-demo-1234`.
