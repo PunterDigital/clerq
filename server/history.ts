@@ -3,9 +3,10 @@ import { getIp } from "better-auth/api";
 import { getDb, type Db } from "@/db";
 import {
   recordEvent,
-  type Action,
+  type AccountAction,
   type Actor,
   type NewEvent,
+  type BusinessAction,
   type PlatformAction,
 } from "@/modules/history/service";
 import { clientIpOptions } from "@/server/sign-in-limit";
@@ -25,7 +26,7 @@ export async function withHistory<T>(
   ctx: Caller & { businessId: string },
   change: (
     tx: Db,
-    record: (action: Exclude<Action, PlatformAction>, event?: NewEvent) => Promise<void>,
+    record: (action: BusinessAction, event?: NewEvent) => Promise<void>,
   ) => Promise<T>,
 ): Promise<T> {
   const actor = actorFrom(ctx.headers, ctx.session.user.id);
@@ -46,6 +47,27 @@ export async function withPlatformHistory<T>(
   const actor = actorFrom(ctx.headers, ctx.session.user.id);
   return getDb().transaction((tx) =>
     change(tx, (action, event) => recordEvent(tx, actor, { businessId: null, action }, event)),
+  );
+}
+
+// The same for someone's own account (#8761).
+export async function withPersonHistory<T>(
+  ctx: Caller,
+  change: (
+    tx: Db,
+    record: (action: AccountAction, event?: NewEvent) => Promise<void>,
+  ) => Promise<T>,
+): Promise<T> {
+  const actor = actorFrom(ctx.headers, ctx.session.user.id);
+  return getDb().transaction((tx) =>
+    change(tx, (action, event) =>
+      recordEvent(
+        tx,
+        actor,
+        { businessId: null, action },
+        { ...event, targetUserId: actor.userId },
+      ),
+    ),
   );
 }
 

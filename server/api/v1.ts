@@ -8,7 +8,7 @@ import {
 } from "@/modules/platform/service";
 import { logError } from "@/lib/log-error";
 import { GENERIC_ERROR_MESSAGE } from "@/server/trpc/errors";
-import { bearerToken, verifyApiKey, type VerifiedApiKey } from "@/server/api-keys";
+import { authenticateApiKey, bearerToken, type VerifiedApiKey } from "@/server/api-keys";
 import {
   createClerqCaller,
   mcpContextForUser,
@@ -305,7 +305,7 @@ export function apiRoute<P extends object = object>(handler: Handler<P>) {
       });
     }
     const db = getDb();
-    const key = await verifyApiKey(db, token);
+    const key = await authenticateApiKey(db, token, req.headers);
     if (!key) {
       return apiError(401, "This API key is not valid or has been revoked", {
         "WWW-Authenticate": "Bearer",

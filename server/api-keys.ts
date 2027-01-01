@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, isNull, lt, or } from "drizzle-orm";
 
 import { schema, type Db } from "@/db";
+import { logAuthEvent } from "@/server/auth-log";
 import type { ApiKeyPrincipal } from "@/server/trpc/init";
 
 // Per-business API keys (the api_key table). A key is 32 random bytes behind a
@@ -154,4 +155,23 @@ export async function verifyApiKey(
       ),
     );
   return row;
+}
+
+// verifyApiKey for the key a request brought. A refused one leaves a line in
+// the server log, with the part of it that the list in Settings shows (#7244).
+export async function authenticateApiKey(
+  db: Db,
+  plaintext: string,
+  headers: Headers,
+): Promise<VerifiedApiKey | null> {
+  const key = await verifyApiKey(db, plaintext);
+  if (!key) {
+    logAuthEvent(headers, "api_key", false, {
+      // Any other text could be a password or a token sent by mistake.
+      keyPrefix: looksLikeApiKey(plaintext)
+        ? plaintext.slice(0, DISPLAY_PREFIX_LENGTH)
+        : undefined,
+    });
+  }
+  return key;
 }

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { schema, setTestDb, type Db } from "@/db";
 import { createTestDatabase } from "@/db/testing";
 import { startSmtpStub } from "@/e2e/smtp-stub";
+import { listAccountEvents } from "@/modules/history/service";
 
 import { getAuth } from "./auth";
 
@@ -68,6 +69,10 @@ describe("a forgotten password", () => {
       200,
     );
     expect(await db.select().from(schema.session)).toEqual([]);
+    const [{ id }] = await db.select().from(schema.user).where(eq(schema.user.email, EMAIL));
+    expect((await listAccountEvents(db, id, { page: 1, pageSize: 10 })).items).toMatchObject([
+      { what: "Password changed with a link by mail" },
+    ]);
     expect((await signIn("the old password")).status).toBe(401);
     expect((await signIn("the new password")).status).toBe(200);
     const [user] = await db.select().from(schema.user).where(eq(schema.user.email, EMAIL));

@@ -80,6 +80,11 @@ describe("account", () => {
     const ann = callerFor("ann", "ann-here");
     await ann.endSession({ sessionId: "ann-phone" });
     await ann.endSession({ sessionId: "ben-here" });
+    // Only the one that was theirs is in the history.
+    expect((await ann.history({})).items).toMatchObject([
+      { who: null, what: expect.stringMatching(/^Session ended: /) },
+    ]);
+    expect((await callerFor("ben", "ben-here").history({})).total).toBe(0);
     await expect(ann.endSession({ sessionId: "ann-here" })).rejects.toMatchObject({
       code: "BAD_REQUEST",
     });

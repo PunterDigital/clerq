@@ -13,6 +13,8 @@ import {
   sendPasswordResetMail,
   sendVerificationMail,
 } from "@/server/account-mail";
+import { noteAuthEvent, recordAccountEvent } from "@/server/auth-events";
+import { logAuthEvent } from "@/server/auth-log";
 import { retireRefreshToken } from "@/server/mcp/connections";
 import {
   clearSignInTries,
@@ -115,6 +117,7 @@ async function limitPasswordTries(ctx: HookContext) {
   if (email === null) return;
   const wait = await takeSignInTry(getDb(), await signInKeyFor(ctx, email));
   if (wait === 0) return;
+  logAuthEvent(ctx.headers, "sign_in", false, { email, reason: "TOO_MANY_SIGN_IN_TRIES" });
   throw new APIError(
     "TOO_MANY_REQUESTS",
     {
@@ -151,6 +154,7 @@ const beforeRequest = createAuthMiddleware(async (ctx) => {
 const afterRequest = createAuthMiddleware(async (ctx) => {
   await rememberSignIn(ctx);
   await retireUsedRefreshToken(ctx);
+  await noteAuthEvent(ctx);
 });
 
 // The plugin accepts extra scopes on authorize, but announces only its own
@@ -207,12 +211,14 @@ function createAuth() {
         ? async ({ user, token }) => sendPasswordResetMail(user.email, token)
         : undefined,
       revokeSessionsOnPasswordReset: true,
-      onPasswordReset: async ({ user }) => {
+      onPasswordReset: async ({ user }, request) => {
         // The link came by mail, so the address is confirmed as well.
         await getDb()
           .update(schema.user)
           .set({ emailVerified: true })
           .where(eq(schema.user.id, user.id));
+        logAuthEvent(request?.headers, "password_reset", true, { userId: user.id });
+        await recordAccountEvent(request?.headers, user.id, "account.password_reset");
       },
       onExistingUserSignUp: async ({ user }) => sendExistingAccountMail(user.email),
     },

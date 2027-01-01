@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { schema, setTestDb, type Db } from "@/db";
 import { createTestDatabase } from "@/db/testing";
@@ -220,9 +220,10 @@ describe("MCP authorize always asks for consent", () => {
   });
 
   it("the code only reaches the client after the user clicks Authorize", async () => {
-    const { jar } = await signUp("approver@t.dev");
+    const { jar, userId } = await signUp("approver@t.dev");
     const res = await call(authorizePath(), { jar });
     const code = consentCodeFrom(res.headers.get("location") ?? "");
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
 
     const consent = await call("/oauth2/consent", {
       method: "POST",
@@ -230,6 +231,13 @@ describe("MCP authorize always asks for consent", () => {
       jar,
     });
     expect(consent.status).toBe(200);
+    // The approval is in the server log, without the code (#7244).
+    const logged = info.mock.calls.map(([line]) => String(line));
+    info.mockRestore();
+    expect(logged.map((line) => JSON.parse(line))).toMatchObject([
+      { log: "auth", event: "app_approval", ok: true, userId },
+    ]);
+    expect(logged.join()).not.toContain(code);
     const { redirectURI } = (await consent.json()) as { redirectURI: string };
     const back = new URL(redirectURI);
     expect(`${back.origin}${back.pathname}`).toBe(EVIL);

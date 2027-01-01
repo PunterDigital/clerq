@@ -29,7 +29,9 @@ async function main() {
     const { rows } = await pool.query<{ was_on: boolean }>(
       `with target as (select id, two_factor_enabled from "user" where email = $1),
             removed as (delete from two_factor where user_id in (select id from target)),
-            updated as (update "user" set two_factor_enabled = false where id in (select id from target))
+            updated as (update "user" set two_factor_enabled = false where id in (select id from target)),
+            noted as (insert into security_event (target_user_id, action, new_value)
+                      select id, 'account.second_step_off', 'operator' from target where two_factor_enabled)
        select coalesce(two_factor_enabled, false) as was_on from target`,
       [email],
     );

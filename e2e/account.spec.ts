@@ -98,6 +98,11 @@ test("a confirmed address, a changed and a forgotten password, a second step", a
   await signIn(page, "third password");
 
   await page.goto("/settings/account");
+  // Both changes, newest first, as text a person can read.
+  await expect(page.getByText(/^Password changed( with a link by mail)?$/)).toHaveText([
+    "Password changed with a link by mail",
+    "Password changed",
+  ]);
   await page.getByLabel("Your password").fill("third password");
   await page.getByRole("button", { name: "Set up" }).click();
   await expect(page.getByRole("img", { name: /QR code/ })).toBeVisible();

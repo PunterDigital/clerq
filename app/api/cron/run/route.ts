@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { getDb } from "@/db";
 import { runCleanUp } from "@/jobs/clean-up";
 import { runDueSchedules } from "@/modules/billing/recurring";
+import { logAuthEvent } from "@/server/auth-log";
 import { sendDueReport } from "@/server/telemetry/send";
 
 // A token-guarded trigger for the recurring-invoice sweep, for deployments
@@ -29,6 +30,7 @@ export async function POST(req: Request): Promise<Response> {
     return new Response("Not found", { status: 404 });
   }
   if (!tokenMatches(req.headers.get("authorization"), token)) {
+    logAuthEvent(req.headers, "cron_token", false);
     return new Response("Unauthorized", { status: 401 });
   }
   const summary = await runDueSchedules(getDb());
