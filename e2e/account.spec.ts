@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { MAIL_APP_URL, SMTP_STUB_HTTP_PORT } from "./env";
 import { totp } from "./totp";
@@ -22,14 +22,16 @@ async function linkFromMail(path: string): Promise<string> {
   return link!;
 }
 
-async function signIn(page: Page, password: string) {
+// Signs in, and waits for `result` or else for the page after signing in.
+async function signIn(page: Page, password: string, result?: Locator) {
   await page.goto("/sign-in");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   // Production builds take three sign-ins in ten seconds from one address.
   await expect(async () => {
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).not.toHaveURL(/\/sign-in/, { timeout: 3_000 });
+    if (result) await expect(result).toBeVisible({ timeout: 3_000 });
+    else await expect(page).not.toHaveURL(/\/sign-in/, { timeout: 3_000 });
   }).toPass({ timeout: 40_000 });
 }
 
@@ -46,11 +48,8 @@ test("a confirmed address, a changed and a forgotten password, a second step", a
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("heading", { name: "Check your mail" })).toBeVisible();
 
-  await page.goto("/sign-in");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill("first password");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "confirm your email" })).toBeVisible();
+  const unconfirmed = page.getByRole("alert").filter({ hasText: "confirm your email" });
+  await signIn(page, "first password", unconfirmed);
 
   await page.goto(await linkFromMail("verify-email"));
   await page.getByRole("button", { name: "Confirm my address" }).click();
@@ -79,6 +78,7 @@ test("a confirmed address, a changed and a forgotten password, a second step", a
   await expect(other).toHaveURL(/\/sign-in/);
 
   await other.getByRole("link", { name: "Forgot password?" }).click();
+  await expect(other.getByRole("heading", { name: "Forgot your password?" })).toBeVisible();
   await other.getByLabel("Email").fill(email);
   await other.getByRole("button", { name: "Send the link" }).click();
   await expect(other.getByRole("heading", { name: "Check your mail" })).toBeVisible();
@@ -109,22 +109,12 @@ test("a confirmed address, a changed and a forgotten password, a second step", a
   await page.getByRole("button", { name: "I have saved them" }).click();
   await expect(page.getByRole("button", { name: "Turn off" })).toBeVisible();
 
-  await other.goto("/sign-in");
-  await other.getByLabel("Email").fill(email);
-  await other.getByLabel("Password").fill("third password");
-  await expect(async () => {
-    await other.getByRole("button", { name: "Sign in" }).click();
-    await expect(other.getByRole("heading", { name: "One more step" })).toBeVisible();
-  }).toPass({ timeout: 40_000 });
+  const secondStep = other.getByRole("heading", { name: "One more step" });
+  await signIn(other, "third password", secondStep);
   await other.goto("/settings/account");
   await expect(other).toHaveURL(/\/sign-in/);
 
-  await other.getByLabel("Email").fill(email);
-  await other.getByLabel("Password").fill("third password");
-  await expect(async () => {
-    await other.getByRole("button", { name: "Sign in" }).click();
-    await expect(other.getByRole("heading", { name: "One more step" })).toBeVisible();
-  }).toPass({ timeout: 40_000 });
+  await signIn(other, "third password", secondStep);
   await other.getByRole("button", { name: "Use a recovery code" }).click();
   await other.getByLabel("Recovery code").fill(recoveryCode);
   await other.getByRole("button", { name: "Sign in" }).click();
