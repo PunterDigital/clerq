@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { getDb } from "@/db";
+import { searchSchema } from "@/lib/limits";
 import { hideInternalCost } from "@/modules/authz/visibility";
 import {
   addNote,
@@ -68,7 +69,7 @@ export const clientsRouter = createTRPCRouter({
       z
         .object({
           includeArchived: z.boolean().default(false),
-          search: z.string().optional(),
+          search: searchSchema.optional(),
         })
         .optional(),
     )

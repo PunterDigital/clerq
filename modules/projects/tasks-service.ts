@@ -13,6 +13,7 @@ import { z } from "zod";
 
 import type { Db } from "@/db";
 import { schema } from "@/db";
+import { MAX_LIST_ROWS } from "@/lib/limits";
 import { likeContains } from "@/lib/search";
 
 // Tasks live inside the projects module (the repo map: projects owns
@@ -83,7 +84,8 @@ export async function listTasks(
       ),
     )
     .groupBy(schema.task.id)
-    .orderBy(asc(schema.task.createdAt));
+    .orderBy(asc(schema.task.createdAt))
+    .limit(MAX_LIST_ROWS);
   return rows.map((row) => ({
     ...row,
     trackedSeconds: Number(row.trackedSeconds),
@@ -131,7 +133,8 @@ export async function searchTasks(
         ilike(schema.task.title, likeContains(term)),
       ),
     )
-    .orderBy(desc(schema.task.createdAt));
+    .orderBy(desc(schema.task.createdAt))
+    .limit(MAX_LIST_ROWS);
 }
 
 export async function createTask(

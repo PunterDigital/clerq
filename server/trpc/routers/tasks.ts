@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { getDb } from "@/db";
+import { searchSchema } from "@/lib/limits";
 import {
   createTask,
   deleteTask,
@@ -42,7 +43,7 @@ export const tasksRouter = createTRPCRouter({
   // Business-wide task search, used by the projects page alongside the
   // project search. Returns [] for an empty term.
   search: permissionProcedure("tasks.view")
-    .input(z.object({ search: z.string() }))
+    .input(z.object({ search: searchSchema }))
     .query(({ ctx, input }) =>
       searchTasks(getDb(), ctx.businessId, input.search),
     ),

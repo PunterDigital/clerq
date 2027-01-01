@@ -7,6 +7,8 @@ import { createTRPCContext } from "@trpc/tanstack-react-query";
 import { useState } from "react";
 import superjson from "superjson";
 
+import { MAX_BATCH_SIZE } from "@/lib/limits";
+
 import { makeQueryClient } from "./query-client";
 import type { AppRouter } from "./routers/_app";
 
@@ -44,6 +46,7 @@ export function TRPCReactProvider(
         httpBatchLink({
           transformer: superjson,
           url: getUrl(),
+          maxItems: MAX_BATCH_SIZE,
         }),
       ],
     }),

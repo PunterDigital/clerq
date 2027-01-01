@@ -20,6 +20,7 @@ import { and, desc, eq, inArray, isNull, sum } from "drizzle-orm";
 import type { Db } from "@/db";
 import { schema } from "@/db";
 import { formatMoney } from "@/lib/format";
+import { MAX_LIST_ROWS } from "@/lib/limits";
 
 import { invoiceTotals } from "./tax";
 
@@ -468,7 +469,8 @@ export async function listCreditNotes(db: Db, businessId: string) {
     .innerJoin(schema.invoice, eq(schema.creditNote.invoiceId, schema.invoice.id))
     .innerJoin(schema.client, eq(schema.creditNote.clientId, schema.client.id))
     .where(eq(schema.creditNote.businessId, businessId))
-    .orderBy(desc(schema.creditNote.createdAt));
+    .orderBy(desc(schema.creditNote.createdAt))
+    .limit(MAX_LIST_ROWS);
 }
 
 // Records that the invoice left Clerq as an e-invoice (XML download or a

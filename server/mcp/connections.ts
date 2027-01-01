@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, lt, notExists } from "drizzle-orm";
 
 import { schema, type Db } from "@/db";
 import { accessForScopes, type ConnectionAccess } from "@/lib/oauth-scopes";
@@ -111,8 +111,34 @@ export async function disconnectApp(db: Db, userId: string, clientId: string): P
       .where(
         and(eq(schema.oauthConsent.userId, userId), eq(schema.oauthConsent.clientId, clientId)),
       );
+    // Restarts the time removeUnusedApps() gives it, so it can connect again.
+    await tx
+      .update(schema.oauthApplication)
+      .set({ updatedAt: new Date() })
+      .where(eq(schema.oauthApplication.clientId, clientId));
     return tokens.length > 0;
   });
+}
+
+const UNUSED_APP_DAYS = 30;
+
+// An app registers itself before anybody approves it, and many never get that
+// far (#7213). One that nobody has connected for a month is removed; if it does
+// come back, it registers again.
+export async function removeUnusedApps(db: Db, now: Date = new Date()): Promise<void> {
+  const { oauthAccessToken: token, oauthApplication: app, oauthConsent: consent } = schema;
+  const before = new Date(now.getTime() - UNUSED_APP_DAYS * 86_400_000);
+  await db
+    .delete(app)
+    .where(
+      and(
+        lt(app.updatedAt, before),
+        notExists(db.select({ id: token.id }).from(token).where(eq(token.clientId, app.clientId))),
+        notExists(
+          db.select({ id: consent.id }).from(consent).where(eq(consent.clientId, app.clientId)),
+        ),
+      ),
+    );
 }
 
 // Better Auth 1.6 hands out a new refresh token but leaves the old one working.

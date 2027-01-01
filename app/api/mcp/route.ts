@@ -66,6 +66,14 @@ async function handle(req: Request): Promise<Response> {
 
   const auth = getAuth();
   return withMcpAuth(auth, async (request, session) => {
+    // The same budget as an API key has, for each person (#7213).
+    const limit = takeRateLimit(`user:${session.userId}`);
+    if (!limit.ok) {
+      return Response.json(
+        { error: "rate_limited", message: "Too many requests, slow down." },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } },
+      );
+    }
     const membership = await getActiveMembership(session.userId);
     if (!membership) {
       // Authenticated but the user has no business yet: a clear 403 rather
