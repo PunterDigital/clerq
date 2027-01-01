@@ -24,14 +24,14 @@ import { getActiveMembership, getMembershipIn } from "@/server/membership";
 // Docker builder stage never instantiate the DB-backed auth instance.
 async function handle(req: Request): Promise<Response> {
   // A Clerq API key (Settings -> API keys) is accepted next to the OAuth
-  // tokens: it never expires, so a server-to-server integration can use one
+  // tokens: it needs no renewing, so a server-to-server integration can use one
   // from its environment. The key pins its own business and scope.
   const token = bearerToken(req.headers);
   if (token && looksLikeApiKey(token)) {
     const key = await authenticateApiKey(getDb(), token, req.headers);
     if (!key) {
       return Response.json(
-        { error: "invalid_key", message: "This API key is not valid or has been revoked." },
+        { error: "invalid_key", message: "This API key is not valid, has ended or has been revoked." },
         { status: 401 },
       );
     }

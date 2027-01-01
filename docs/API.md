@@ -18,7 +18,8 @@ An owner or admin creates keys in **Settings -> API**. Each key:
 - acts as the person who made it, with that person's permissions;
 - is either **read only** (GET requests only) or **read and write**;
 - is shown once. Clerq stores only a SHA-256 hash of it;
-- stops working when it is revoked, or when its creator leaves the business.
+- stops working when it is revoked, on the end date you may pick when you make
+  it, or when its creator leaves the business.
 
 Send it as a bearer token:
 
@@ -27,7 +28,7 @@ curl -H "Authorization: Bearer clq_..." https://app.useclerq.net/api/v1/health
 ```
 
 The same key is also accepted by the MCP endpoint (`/api/mcp`), next to the
-OAuth tokens that AI assistants use. Unlike those, a key does not expire.
+OAuth tokens that AI assistants use. Unlike those, a key needs no renewing.
 
 ## Health
 
@@ -54,7 +55,7 @@ Errors are JSON with an HTTP status:
 | Status | `code` | When |
 | --- | --- | --- |
 | 400 | `bad_request` | The request body isn't JSON |
-| 401 | `unauthorized` | No key, an unknown or revoked key, or its creator left the business |
+| 401 | `unauthorized` | No key, an unknown, ended or revoked key, or its creator left the business |
 | 403 | `forbidden` | The key is read only, or its creator lacks the permission |
 | 404 | `not_found` | No such record, or no such endpoint |
 | 409 | `conflict` | The record's state doesn't allow it (for example an issued invoice) |

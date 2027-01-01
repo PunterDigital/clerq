@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
-import { and, desc, eq, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, or } from "drizzle-orm";
 
 import { schema, type Db } from "@/db";
 import { logAuthEvent } from "@/server/auth-log";
@@ -40,7 +40,14 @@ export function bearerToken(headers: Headers): string | null {
 
 export async function createApiKey(
   db: Db,
-  input: { businessId: string; userId: string; name: string; scope: ApiKeyScope },
+  input: {
+    businessId: string;
+    userId: string;
+    name: string;
+    scope: ApiKeyScope;
+    // Left out: no end date.
+    expiresAt?: Date;
+  },
 ): Promise<{ id: string; key: string }> {
   const key = `${API_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
   const [row] = await db
@@ -50,6 +57,7 @@ export async function createApiKey(
       userId: input.userId,
       name: input.name,
       scope: input.scope,
+      expiresAt: input.expiresAt,
       keyPrefix: key.slice(0, DISPLAY_PREFIX_LENGTH),
       keyHash: hashApiKey(key),
     })
@@ -65,16 +73,19 @@ export type ApiKeySummary = {
   createdBy: string;
   createdAt: Date;
   lastUsedAt: Date | null;
+  expiresAt: Date | null;
+  expired: boolean;
   revokedAt: Date | null;
 };
 
-// Every key of the business, newest first, revoked ones included so the list
-// shows what was turned off and when.
+// Every key of the business, newest first, ended and revoked ones included so
+// the list shows what stopped working and when.
 export async function listApiKeys(
   db: Db,
   businessId: string,
+  now: Date = new Date(),
 ): Promise<ApiKeySummary[]> {
-  return db
+  const rows = await db
     .select({
       id: schema.apiKey.id,
       name: schema.apiKey.name,
@@ -83,12 +94,17 @@ export async function listApiKeys(
       createdBy: schema.user.name,
       createdAt: schema.apiKey.createdAt,
       lastUsedAt: schema.apiKey.lastUsedAt,
+      expiresAt: schema.apiKey.expiresAt,
       revokedAt: schema.apiKey.revokedAt,
     })
     .from(schema.apiKey)
     .innerJoin(schema.user, eq(schema.apiKey.userId, schema.user.id))
     .where(eq(schema.apiKey.businessId, businessId))
     .orderBy(desc(schema.apiKey.createdAt));
+  return rows.map((row) => ({
+    ...row,
+    expired: row.expiresAt !== null && row.expiresAt <= now,
+  }));
 }
 
 // Revokes a live key of the business. Null when there is no such live key
@@ -114,11 +130,12 @@ export async function revokeApiKey(
 
 export type VerifiedApiKey = ApiKeyPrincipal & { userId: string; name: string };
 
-// Resolves a presented key to its live row, or null for an unknown or revoked
-// key. Records the use (at most once a minute per key).
+// Resolves a presented key to its live row, or null for an unknown, ended or
+// revoked key. Records the use (at most once a minute per key).
 export async function verifyApiKey(
   db: Db,
   plaintext: string,
+  now: Date = new Date(),
 ): Promise<VerifiedApiKey | null> {
   if (!looksLikeApiKey(plaintext)) return null;
   const [row] = await db
@@ -134,11 +151,11 @@ export async function verifyApiKey(
       and(
         eq(schema.apiKey.keyHash, hashApiKey(plaintext)),
         isNull(schema.apiKey.revokedAt),
+        or(isNull(schema.apiKey.expiresAt), gt(schema.apiKey.expiresAt, now)),
       ),
     );
   if (!row) return null;
 
-  const now = new Date();
   await db
     .update(schema.apiKey)
     .set({ lastUsedAt: now })

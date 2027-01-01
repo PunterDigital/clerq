@@ -307,7 +307,7 @@ export function apiRoute<P extends object = object>(handler: Handler<P>) {
     const db = getDb();
     const key = await authenticateApiKey(db, token, req.headers);
     if (!key) {
-      return apiError(401, "This API key is not valid or has been revoked", {
+      return apiError(401, "This API key is not valid, has ended or has been revoked", {
         "WWW-Authenticate": "Bearer",
       });
     }

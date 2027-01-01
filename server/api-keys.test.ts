@@ -124,6 +124,38 @@ describe("storage", () => {
     }
   });
 
+  it("works until its end date, and without one for good (#7285)", async () => {
+    const day = 86_400_000;
+    const alice = sessionCaller("alice");
+    await alice.business.switch({ businessId: bizA });
+    const ending = await alice.apiKeys.create({ name: "ending", scope: "read", expiresInDays: 30 });
+    const lasting = await alice.apiKeys.create({ name: "lasting", scope: "read" });
+    await alice.business.switch({ businessId: bizB });
+
+    const at = (days: number) => new Date(Date.now() + days * day);
+    expect(await verifyApiKey(db, ending.key, at(29))).toMatchObject({ id: ending.id });
+    expect(await verifyApiKey(db, ending.key, at(31))).toBeNull();
+    expect(await verifyApiKey(db, lasting.key, at(4000))).toMatchObject({ id: lasting.id });
+
+    const later = await listApiKeys(db, bizA, at(31));
+    expect(later.find((key) => key.id === ending.id)).toMatchObject({ expired: true });
+    expect(later.find((key) => key.id === lasting.id)).toMatchObject({
+      expired: false,
+      expiresAt: null,
+    });
+
+    // Both doors refuse it once the day has come.
+    await db
+      .update(schema.apiKey)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(schema.apiKey.id, ending.id));
+    const { GET } = await import("@/app/api/v1/health/route");
+    expect((await GET(get("/api/v1/health", ending.key), { params: Promise.resolve({}) })).status).toBe(401);
+    expect((await GET(get("/api/v1/health", lasting.key), { params: Promise.resolve({}) })).status).toBe(200);
+    const mcp = await import("@/app/api/mcp/route");
+    expect((await mcp.POST(get("/api/mcp", ending.key))).status).toBe(401);
+  });
+
   it("makes a different key every time", async () => {
     const input = { businessId: bizA, userId: "alice", name: "x", scope: "read" as const };
     const a = await createApiKey(db, input);

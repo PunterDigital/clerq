@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { getDb } from "@/db";
+import { formatDateFull } from "@/lib/format";
 import { createApiKey, listApiKeys, revokeApiKey } from "@/server/api-keys";
 import { withHistory } from "@/server/history";
 
@@ -29,19 +30,27 @@ export const apiKeysRouter = createTRPCRouter({
       z.object({
         name: z.string().trim().min(1, "Give the key a name").max(80),
         scope: z.enum(["read", "write"]),
+        // Left out: the key works until someone revokes it.
+        expiresInDays: z.number().int().min(1).max(3650).optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
       withHistory(ctx, async (tx, record) => {
+        const expiresAt = input.expiresInDays
+          ? new Date(Date.now() + input.expiresInDays * 86_400_000)
+          : undefined;
         const created = await createApiKey(tx, {
           businessId: ctx.businessId,
           userId: ctx.session.user.id,
           name: input.name,
           scope: input.scope,
+          expiresAt,
         });
         await record("api_key.created", {
           target: input.name,
-          newValue: input.scope === "read" ? "read-only" : "read and write",
+          newValue:
+            (input.scope === "read" ? "read-only" : "read and write") +
+            (expiresAt ? `, until ${formatDateFull(expiresAt)}` : ""),
         });
         return created;
       }),
