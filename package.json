@@ -3,7 +3,7 @@
   "version": "1.11.4",
   "private": true,
   "license": "AGPL-3.0-only",
-  "packageManager": "pnpm@11.10.0",
+  "packageManager": "pnpm@11.29.1",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
