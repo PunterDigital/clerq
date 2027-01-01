@@ -32,7 +32,7 @@ import {
   UnknownTagError,
   updateTag,
 } from "@/modules/expenses/tags";
-import { scanLimits, takeUse, waitText } from "@/server/usage-limit";
+import { newExpenseLimits, scanLimits, takeUse, waitText } from "@/server/usage-limit";
 
 import { createTRPCRouter, permissionProcedure } from "../init";
 
@@ -173,9 +173,16 @@ export const expensesRouter = createTRPCRouter({
 
   create: permissionProcedure("expenses.create")
     .input(expenseInputSchema)
-    .mutation(({ ctx, input }) =>
-      serviceCall(() => createExpense(getDb(), ctx.businessId, input)),
-    ),
+    .mutation(({ ctx, input }) => {
+      const wait = takeUse(newExpenseLimits(ctx.session.user.id));
+      if (wait > 0) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: `That's a lot of expenses at once - you can add more ${waitText(wait)}`,
+        });
+      }
+      return serviceCall(() => createExpense(getDb(), ctx.businessId, input));
+    }),
 
   // Read a receipt image with OpenRouter and return suggested fields for the
   // form to pre-fill. Gated on expenses.create: scanning is a shortcut to
