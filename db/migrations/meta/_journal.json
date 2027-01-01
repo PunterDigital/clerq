@@ -246,6 +246,20 @@
       "when": 1798668362925,
       "tag": "0034_sign_in_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798810100109,
+      "tag": "0035_security_event",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798810789172,
+      "tag": "0036_recurring_error_text",
+      "breakpoints": true
     }
   ]
 }

@@ -6,6 +6,8 @@ import {
   getBusinessSuspension,
   getUserSuspension,
 } from "@/modules/platform/service";
+import { logError } from "@/lib/log-error";
+import { GENERIC_ERROR_MESSAGE } from "@/server/trpc/errors";
 import { bearerToken, verifyApiKey, type VerifiedApiKey } from "@/server/api-keys";
 import {
   createClerqCaller,
@@ -97,8 +99,8 @@ export function errorResponse(err: unknown): Response {
   if (err instanceof TRPCError) {
     const status = STATUS_BY_TRPC_CODE[err.code] ?? 500;
     if (status === 500) {
-      console.error(err);
-      return apiError(500, "Something went wrong");
+      logError("API", err);
+      return apiError(500, GENERIC_ERROR_MESSAGE);
     }
     // Input validation arrives as a ZodError in the cause; show its first
     // issue rather than tRPC's stringified issue list.
@@ -107,8 +109,8 @@ export function errorResponse(err: unknown): Response {
     }
     return apiError(status, err.message);
   }
-  console.error(err);
-  return apiError(500, "Something went wrong");
+  logError("API", err);
+  return apiError(500, GENERIC_ERROR_MESSAGE);
 }
 
 // -- Rate limit ----------------------------------------------------------------

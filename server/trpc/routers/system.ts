@@ -1,6 +1,9 @@
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
+import { getDb } from "@/db";
 import { currentVersion } from "@/lib/version";
+import { hasPlatformAdmin } from "@/modules/platform/service";
 import {
   getUpdateChecksEnabled,
   getUpdateStatus,
@@ -8,24 +11,44 @@ import {
   setUpdateChecksEnabled,
 } from "@/server/updates";
 
-import { createTRPCRouter, permissionProcedure } from "../init";
+import { createTRPCRouter, permissionProcedure, platformAdminProcedure } from "../init";
 
-// Instance-wide administration (System Administration in Settings) - all
-// gated the same way as the rest of settings, but the data itself lives
-// outside the business tenancy model (see db/schema.ts's instance_settings).
+const updateChecksSchema = z.object({ enabled: z.boolean() });
+
+const instanceSettings = async () => ({
+  isCloudInstance: isCloudInstance(),
+  currentVersion: currentVersion(),
+  updateChecksEnabled: await getUpdateChecksEnabled(),
+});
+
+// Settings of the whole instance, which live outside the business tenancy model
+// (see db/schema.ts's instance_settings). They belong to the platform admins
+// (System Administration). Only an instance that has none leaves them to its
+// businesses, in Settings -> System (#7311).
 export const systemRouter = createTRPCRouter({
-  // What the System Administration card renders: whether this is the
-  // managed cloud instance (in which case the section has nothing to show),
-  // the running version, and the current toggle state.
-  settings: permissionProcedure("settings.manageUpdates").query(async () => ({
-    isCloudInstance: isCloudInstance(),
-    currentVersion: currentVersion(),
-    updateChecksEnabled: await getUpdateChecksEnabled(),
-  })),
+  settings: platformAdminProcedure.query(instanceSettings),
 
-  setUpdateChecksEnabled: permissionProcedure("settings.manageUpdates")
-    .input(z.object({ enabled: z.boolean() }))
+  setUpdateChecksEnabled: platformAdminProcedure
+    .input(updateChecksSchema)
     .mutation(async ({ input }) => {
+      await setUpdateChecksEnabled(input.enabled);
+      return { ok: true };
+    }),
+
+  // Null when there is nothing for a business to manage here.
+  businessSettings: permissionProcedure("settings.manageUpdates").query(async () =>
+    isCloudInstance() || (await hasPlatformAdmin(getDb())) ? null : instanceSettings(),
+  ),
+
+  setUpdateChecksEnabledByBusiness: permissionProcedure("settings.manageUpdates")
+    .input(updateChecksSchema)
+    .mutation(async ({ input }) => {
+      if (await hasPlatformAdmin(getDb())) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Only a platform admin can change this, in System Administration",
+        });
+      }
       await setUpdateChecksEnabled(input.enabled);
       return { ok: true };
     }),

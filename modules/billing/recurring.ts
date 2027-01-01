@@ -15,6 +15,7 @@ import { and, asc, count, eq, lte, notExists } from "drizzle-orm";
 import type { Db } from "@/db";
 import { schema } from "@/db";
 import { lockForBusiness } from "@/db/lock";
+import { logError } from "@/lib/log-error";
 
 import { issueInvoice } from "./invoices";
 import {
@@ -42,6 +43,10 @@ export const MAX_INVOICES_PER_BUSINESS_PER_RUN = 200;
 // How many schedules a business can have active. Ones that were active before
 // this limit existed keep running, also above it.
 export const MAX_ACTIVE_SCHEDULES = 200;
+
+// What a schedule's page says after a run that failed unexpectedly; the error
+// itself goes to the server log.
+export const SCHEDULE_RUN_FAILED = "Couldn't generate this invoice. We will try again.";
 
 export class ScheduleLimitError extends Error {
   constructor() {
@@ -650,9 +655,10 @@ async function recordScheduleError(
       .update(schema.invoiceSchedule)
       .set({ lastError: message, lastRunAt: now, updatedAt: now })
       .where(eq(schema.invoiceSchedule.id, scheduleId));
-  } catch {
+  } catch (err) {
     // If even the error write fails the tick still continues; the next run
     // will try again.
+    logError(`Recurring invoice ${scheduleId}`, err);
   }
 }
 
@@ -776,12 +782,8 @@ export async function runDueSchedules(
         }
       } catch (err) {
         summary.errors += 1;
-        await recordScheduleError(
-          db,
-          schedule.id,
-          err instanceof Error ? err.message : "Generation failed",
-          now,
-        );
+        logError(`Recurring invoice ${schedule.id}`, err);
+        await recordScheduleError(db, schedule.id, SCHEDULE_RUN_FAILED, now);
       }
     }
   }

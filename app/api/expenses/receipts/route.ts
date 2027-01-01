@@ -4,6 +4,7 @@ import { MAX_ZIP_BYTES, MAX_ZIP_FILES } from "@/lib/zip-stream";
 import { receiptsArchive } from "@/modules/expenses/receipts-archive";
 import { getReceiptDataUrl, listExpenseReceipts } from "@/modules/expenses/service";
 import { resolveDownloadAccess, tooManyDownloads } from "@/server/download-access";
+import { recordExport } from "@/server/history";
 
 // Download every expense receipt whose incurred date falls in [from, to) as
 // a single zip - the "hand a month's invoices to the accountant" action.
@@ -73,6 +74,11 @@ export async function GET(req: Request): Promise<Response> {
       status: 413,
     });
   }
+  await recordExport(
+    req.headers,
+    membership,
+    `${rows.length} ${rows.length === 1 ? "receipt" : "receipts"} (ZIP)`,
+  );
   const archive = receiptsArchive(rows, (id) => getReceiptDataUrl(db, businessId, id));
 
   // The dialog that calls this names the saved file after the chosen month;

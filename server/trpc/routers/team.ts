@@ -7,6 +7,7 @@ import {
   holdsAll,
   isPermission,
   isRole,
+  PERMISSION_META,
   PERMISSION_SET,
   type Permission,
   type StoredRole,
@@ -18,6 +19,7 @@ import {
   getCustomRole,
   getInvitationPreview,
   getInvitationTokens,
+  getMemberRoleName,
   inviteInputSchema,
   inviteMember,
   listCustomRoles,
@@ -28,9 +30,12 @@ import {
   setMemberCustomRole,
   setMemberPermission,
   setMemberRole,
+  storedRoleName,
   revokeInvitation,
   updateCustomRole,
 } from "@/modules/team/service";
+import { recordEvent } from "@/modules/history/service";
+import { actorFrom, withHistory } from "@/server/history";
 import { getMembershipIn } from "@/server/membership";
 
 import {
@@ -41,7 +46,7 @@ import {
   publicProcedure,
 } from "../init";
 
-type ResolvedRole = { role: StoredRole; businessRoleId: string | null };
+type ResolvedRole = { role: StoredRole; businessRoleId: string | null; name: string };
 
 // Who is handing out a role: their role in the business and their resolved
 // permissions (role + overrides).
@@ -72,7 +77,7 @@ async function resolveAssignableRole(
             : `You can't assign the ${value} role - it has permissions you don't have yourself`,
       });
     }
-    return { role: value, businessRoleId: null };
+    return { role: value, businessRoleId: null, name: storedRoleName(value, null) };
   }
   // Otherwise it must be one of the business's own custom roles.
   const custom = await getCustomRole(getDb(), actor.businessId, value);
@@ -85,7 +90,7 @@ async function resolveAssignableRole(
       message: "You can't assign that role - it has permissions you don't have yourself",
     });
   }
-  return { role: "custom", businessRoleId: custom.id };
+  return { role: "custom", businessRoleId: custom.id, name: custom.name };
 }
 
 // Whether the actor may act on this member at all: change their role or their
@@ -148,6 +153,15 @@ function sanitizeRolePermissions(
   }
   return permissions;
 }
+
+// A role's or a person's permissions the way the history words them.
+function permissionNames(permissions: readonly Permission[]): string {
+  return permissions.map((permission) => PERMISSION_META[permission].label).join(", ");
+}
+
+const EFFECT_NAMES = { grant: "allowed", deny: "blocked" } as const;
+const effectName = (effect: "grant" | "deny" | null | undefined) =>
+  effect ? EFFECT_NAMES[effect] : "the role's default";
 
 const roleNameSchema = z.string().trim().min(1).max(60);
 
@@ -241,9 +255,19 @@ export const teamRouter = createTRPCRouter({
     .input(inviteInputSchema)
     .mutation(async ({ ctx, input }) => {
       const resolved = await resolveAssignableRole(ctx, input.role);
-      const result = await inviteMember(getDb(), ctx.businessId, ctx.session.user.id, {
-        email: input.email,
-        ...resolved,
+      const result = await withHistory(ctx, async (tx, record) => {
+        const invited = await inviteMember(tx, ctx.businessId, ctx.session.user.id, {
+          email: input.email,
+          role: resolved.role,
+          businessRoleId: resolved.businessRoleId,
+        });
+        if (invited.ok) {
+          await record("invitation.sent", {
+            target: invited.invitation.email,
+            newValue: resolved.name,
+          });
+        }
+        return invited;
       });
       if (!result.ok) {
         throw new TRPCError({
@@ -260,11 +284,11 @@ export const teamRouter = createTRPCRouter({
   revoke: permissionProcedure("team.invite")
     .input(z.object({ invitationId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const revoked = await revokeInvitation(
-        getDb(),
-        ctx.businessId,
-        input.invitationId,
-      );
+      const revoked = await withHistory(ctx, async (tx, record) => {
+        const invitation = await revokeInvitation(tx, ctx.businessId, input.invitationId);
+        if (invitation) await record("invitation.revoked", { target: invitation.email });
+        return invitation;
+      });
       if (!revoked) {
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -285,7 +309,14 @@ export const teamRouter = createTRPCRouter({
         });
       }
       await requireCanActOn(ctx, input.userId);
-      const result = await removeMember(getDb(), ctx.businessId, input.userId);
+      const result = await withHistory(ctx, async (tx, record) => {
+        const oldValue = await getMemberRoleName(tx, ctx.businessId, input.userId);
+        const removed = await removeMember(tx, ctx.businessId, input.userId);
+        if (removed.ok) {
+          await record("member.removed", { targetUserId: input.userId, oldValue });
+        }
+        return removed;
+      });
       if (!result.ok) {
         throw new TRPCError({
           code:
@@ -321,20 +352,31 @@ export const teamRouter = createTRPCRouter({
 
       const resolved = await resolveAssignableRole(ctx, input.role);
 
-      const result =
-        resolved.businessRoleId === null
-          ? await setMemberRole(
-              getDb(),
-              ctx.businessId,
-              input.userId,
-              resolved.role as Exclude<StoredRole, "custom">,
-            )
-          : await setMemberCustomRole(
-              getDb(),
-              ctx.businessId,
-              input.userId,
-              resolved.businessRoleId,
-            );
+      const result = await withHistory(ctx, async (tx, record) => {
+        const oldValue = await getMemberRoleName(tx, ctx.businessId, input.userId);
+        const changed =
+          resolved.businessRoleId === null
+            ? await setMemberRole(
+                tx,
+                ctx.businessId,
+                input.userId,
+                resolved.role as Exclude<StoredRole, "custom">,
+              )
+            : await setMemberCustomRole(
+                tx,
+                ctx.businessId,
+                input.userId,
+                resolved.businessRoleId,
+              );
+        if (changed.ok && oldValue !== resolved.name) {
+          await record("member.role_changed", {
+            targetUserId: input.userId,
+            oldValue,
+            newValue: resolved.name,
+          });
+        }
+        return changed;
+      });
 
       if (!result.ok) {
         if (result.reason === "last_owner") {
@@ -404,13 +446,29 @@ export const teamRouter = createTRPCRouter({
           });
         }
       }
-      const result = await setMemberPermission(
-        getDb(),
-        ctx.businessId,
-        input.userId,
-        input.permission,
-        input.effect,
-      );
+      const result = await withHistory(ctx, async (tx, record) => {
+        const before = (await listMemberOverrides(tx, ctx.businessId)).find(
+          (o) =>
+            o.businessMemberId === target.businessMemberId &&
+            o.permission === input.permission,
+        );
+        const changed = await setMemberPermission(
+          tx,
+          ctx.businessId,
+          input.userId,
+          input.permission,
+          input.effect,
+        );
+        if (changed.ok && (before?.effect ?? null) !== input.effect) {
+          await record("member.permission_changed", {
+            targetUserId: input.userId,
+            target: PERMISSION_META[input.permission].label,
+            oldValue: effectName(before?.effect),
+            newValue: effectName(input.effect),
+          });
+        }
+        return changed;
+      });
       if (!result.ok) {
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -427,12 +485,16 @@ export const teamRouter = createTRPCRouter({
     .input(z.object({ name: roleNameSchema, permissions: z.array(z.string()) }))
     .mutation(async ({ ctx, input }) => {
       const permissions = sanitizeRolePermissions(ctx.permissions, input.permissions);
-      const result = await createCustomRole(
-        getDb(),
-        ctx.businessId,
-        input.name,
-        permissions,
-      );
+      const result = await withHistory(ctx, async (tx, record) => {
+        const created = await createCustomRole(tx, ctx.businessId, input.name, permissions);
+        if (created.ok) {
+          await record("role.created", {
+            target: input.name,
+            newValue: permissionNames(permissions),
+          });
+        }
+        return created;
+      });
       if (!result.ok) {
         throw new TRPCError({
           code: "CONFLICT",
@@ -453,13 +515,24 @@ export const teamRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       await requireCanEditRole(ctx, input.roleId);
       const permissions = sanitizeRolePermissions(ctx.permissions, input.permissions);
-      const result = await updateCustomRole(
-        getDb(),
-        ctx.businessId,
-        input.roleId,
-        input.name,
-        permissions,
-      );
+      const result = await withHistory(ctx, async (tx, record) => {
+        const before = await getCustomRole(tx, ctx.businessId, input.roleId);
+        const updated = await updateCustomRole(
+          tx,
+          ctx.businessId,
+          input.roleId,
+          input.name,
+          permissions,
+        );
+        if (updated.ok && before) {
+          const oldValue = `${before.name}, with ${permissionNames(before.permissions) || "no permissions"}`;
+          const newValue = `${input.name}, with ${permissionNames(permissions) || "no permissions"}`;
+          if (oldValue !== newValue) {
+            await record("role.changed", { target: before.name, oldValue, newValue });
+          }
+        }
+        return updated;
+      });
       if (!result.ok) {
         throw new TRPCError({
           code: result.reason === "duplicate_name" ? "CONFLICT" : "NOT_FOUND",
@@ -476,7 +549,12 @@ export const teamRouter = createTRPCRouter({
     .input(z.object({ roleId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       await requireCanEditRole(ctx, input.roleId);
-      const result = await deleteCustomRole(getDb(), ctx.businessId, input.roleId);
+      const result = await withHistory(ctx, async (tx, record) => {
+        const before = await getCustomRole(tx, ctx.businessId, input.roleId);
+        const deleted = await deleteCustomRole(tx, ctx.businessId, input.roleId);
+        if (deleted.ok) await record("role.deleted", { target: before?.name });
+        return deleted;
+      });
       if (!result.ok) {
         throw new TRPCError({
           code: result.reason === "in_use" ? "PRECONDITION_FAILED" : "NOT_FOUND",
@@ -496,11 +574,23 @@ export const teamRouter = createTRPCRouter({
   accept: authedProcedure
     .input(z.object({ token: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      const result = await acceptInvitation(
-        getDb(),
-        ctx.session.user.id,
-        input.token,
-      );
+      const userId = ctx.session.user.id;
+      const result = await getDb().transaction(async (tx) => {
+        const accepted = await acceptInvitation(tx, userId, input.token);
+        if (accepted.ok && !accepted.alreadyMember) {
+          const { businessId } = accepted;
+          await recordEvent(
+            tx,
+            actorFrom(ctx.headers, userId),
+            { businessId, action: "member.joined" },
+            {
+              targetUserId: userId,
+              newValue: await getMemberRoleName(tx, businessId, userId),
+            },
+          );
+        }
+        return accepted;
+      });
       if (!result.ok) {
         const message =
           result.reason === "expired"

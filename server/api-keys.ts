@@ -90,14 +90,14 @@ export async function listApiKeys(
     .orderBy(desc(schema.apiKey.createdAt));
 }
 
-// Revokes a live key of the business. False when there is no such live key
+// Revokes a live key of the business. Null when there is no such live key
 // (wrong id, another business's key, or already revoked).
 export async function revokeApiKey(
   db: Db,
   businessId: string,
   keyId: string,
-): Promise<boolean> {
-  const rows = await db
+): Promise<{ id: string; name: string } | null> {
+  const [revoked] = await db
     .update(schema.apiKey)
     .set({ revokedAt: new Date() })
     .where(
@@ -107,8 +107,8 @@ export async function revokeApiKey(
         isNull(schema.apiKey.revokedAt),
       ),
     )
-    .returning({ id: schema.apiKey.id });
-  return rows.length > 0;
+    .returning({ id: schema.apiKey.id, name: schema.apiKey.name });
+  return revoked ?? null;
 }
 
 export type VerifiedApiKey = ApiKeyPrincipal & { userId: string; name: string };

@@ -8,6 +8,7 @@ import { dashboardRouter } from "./dashboard";
 import { expensesRouter } from "./expenses";
 import { exportRouter } from "./export";
 import { healthRouter } from "./health";
+import { historyRouter } from "./history";
 import { impersonationRouter } from "./impersonation";
 import { invoicesRouter } from "./invoices";
 import { projectsRouter } from "./projects";
@@ -37,6 +38,7 @@ export const appRouter = createTRPCRouter({
   dataExport: exportRouter,
   apiKeys: apiKeysRouter,
   connections: connectionsRouter,
+  history: historyRouter,
 });
 
 export type AppRouter = typeof appRouter;

@@ -165,7 +165,7 @@ Requires Node 24+, pnpm 10+, and a Postgres instance (or use
 pnpm install
 cp .env.example .env   # point DATABASE_URL at your Postgres, set BETTER_AUTH_SECRET
 pnpm db:migrate
-pnpm db:seed           # optional demo data (demo@clerq.local / clerq-demo)
+pnpm db:seed           # optional demo data (demo@clerq.local / clerq-demo), local database only
 pnpm dev
 ```
 

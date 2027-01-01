@@ -3,6 +3,8 @@ import {
   type ApiKeyPrincipal,
   type TRPCContext,
 } from "@/server/trpc/init";
+import { logError } from "@/lib/log-error";
+import { isUnexpectedError } from "@/server/trpc/errors";
 import { appRouter } from "@/server/trpc/routers/_app";
 import type { ConnectionAccess } from "@/lib/oauth-scopes";
 import type { Session } from "@/server/auth";
@@ -10,7 +12,17 @@ import type { Session } from "@/server/auth";
 // The MCP tools run entirely through the tRPC caller, so every business rule,
 // Zod validation and the business_id tenancy boundary is reused exactly as
 // the web app enforces it - the MCP server adds no parallel data path.
-export const createClerqCaller = createCallerFactory(appRouter);
+// An unexpected error is logged here, where the procedure and user are known.
+const callerFor = createCallerFactory(appRouter);
+
+export const createClerqCaller = (context: TRPCContext) =>
+  callerFor(context, {
+    onError({ error, path }) {
+      if (isUnexpectedError(error)) {
+        logError(`${context.apiKey ? "API" : "MCP"} ${path ?? "?"}`, error, context.session?.user.id);
+      }
+    },
+  });
 
 export type ClerqCaller = ReturnType<typeof createClerqCaller>;
 

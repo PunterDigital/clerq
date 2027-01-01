@@ -16,10 +16,12 @@ import {
   suspendBusiness,
   suspendUser,
 } from "@/modules/platform/service";
+import { exportedBusinessName } from "@/modules/export/service";
 import {
   listImpersonationsOf,
   startImpersonation,
 } from "@/modules/platform/impersonation";
+import { withPlatformHistory } from "@/server/history";
 
 import { createTRPCRouter, platformAdminProcedure } from "../init";
 
@@ -86,12 +88,21 @@ export const adminRouter = createTRPCRouter({
   suspendUser: platformAdminProcedure
     .input(z.object({ userId: z.string(), reason: reasonSchema }))
     .mutation(async ({ ctx, input }) => {
-      const result = await suspendUser(
-        getDb(),
-        input.userId,
-        ctx.session.user.id,
-        input.reason,
-      );
+      const result = await withPlatformHistory(ctx, async (tx, record) => {
+        const suspended = await suspendUser(
+          tx,
+          input.userId,
+          ctx.session.user.id,
+          input.reason,
+        );
+        if (suspended.ok) {
+          await record("platform.user_suspended", {
+            targetUserId: input.userId,
+            newValue: input.reason,
+          });
+        }
+        return suspended;
+      });
       if (!result.ok) {
         throw new TRPCError({
           code: result.reason === "not_found" ? "NOT_FOUND" : "FORBIDDEN",
@@ -106,8 +117,14 @@ export const adminRouter = createTRPCRouter({
 
   reactivateUser: platformAdminProcedure
     .input(z.object({ userId: z.string() }))
-    .mutation(async ({ input }) => {
-      const result = await reactivateUser(getDb(), input.userId);
+    .mutation(async ({ ctx, input }) => {
+      const result = await withPlatformHistory(ctx, async (tx, record) => {
+        const reactivated = await reactivateUser(tx, input.userId);
+        if (reactivated.ok) {
+          await record("platform.user_reactivated", { targetUserId: input.userId });
+        }
+        return reactivated;
+      });
       if (!result.ok) {
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -120,7 +137,13 @@ export const adminRouter = createTRPCRouter({
   grantAdmin: platformAdminProcedure
     .input(z.object({ userId: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      const result = await grantPlatformAdmin(getDb(), input.userId, ctx.session.user.id);
+      const result = await withPlatformHistory(ctx, async (tx, record) => {
+        const granted = await grantPlatformAdmin(tx, input.userId, ctx.session.user.id);
+        if (granted.ok) {
+          await record("platform.admin_granted", { targetUserId: input.userId });
+        }
+        return granted;
+      });
       if (!result.ok) {
         throw new TRPCError({
           code: "CONFLICT",
@@ -139,7 +162,13 @@ export const adminRouter = createTRPCRouter({
           message: "You can't remove your own platform admin access",
         });
       }
-      const result = await revokePlatformAdmin(getDb(), input.userId);
+      const result = await withPlatformHistory(ctx, async (tx, record) => {
+        const revoked = await revokePlatformAdmin(tx, input.userId);
+        if (revoked.ok) {
+          await record("platform.admin_revoked", { targetUserId: input.userId });
+        }
+        return revoked;
+      });
       if (!result.ok) {
         throw new TRPCError({
           code:
@@ -170,12 +199,21 @@ export const adminRouter = createTRPCRouter({
   suspendBusiness: platformAdminProcedure
     .input(z.object({ businessId: z.string().uuid(), reason: reasonSchema }))
     .mutation(async ({ ctx, input }) => {
-      const result = await suspendBusiness(
-        getDb(),
-        input.businessId,
-        ctx.session.user.id,
-        input.reason,
-      );
+      const result = await withPlatformHistory(ctx, async (tx, record) => {
+        const suspended = await suspendBusiness(
+          tx,
+          input.businessId,
+          ctx.session.user.id,
+          input.reason,
+        );
+        if (suspended.ok) {
+          await record("platform.business_suspended", {
+            target: (await exportedBusinessName(tx, input.businessId)) ?? undefined,
+            newValue: input.reason,
+          });
+        }
+        return suspended;
+      });
       if (!result.ok) {
         throw new TRPCError({ code: "NOT_FOUND", message: "No such business" });
       }
@@ -184,8 +222,16 @@ export const adminRouter = createTRPCRouter({
 
   reactivateBusiness: platformAdminProcedure
     .input(z.object({ businessId: z.string().uuid() }))
-    .mutation(async ({ input }) => {
-      const result = await reactivateBusiness(getDb(), input.businessId);
+    .mutation(async ({ ctx, input }) => {
+      const result = await withPlatformHistory(ctx, async (tx, record) => {
+        const reactivated = await reactivateBusiness(tx, input.businessId);
+        if (reactivated.ok) {
+          await record("platform.business_reactivated", {
+            target: (await exportedBusinessName(tx, input.businessId)) ?? undefined,
+          });
+        }
+        return reactivated;
+      });
       if (!result.ok) {
         throw new TRPCError({
           code: "NOT_FOUND",

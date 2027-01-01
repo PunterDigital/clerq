@@ -8,6 +8,7 @@
 import { eq } from "drizzle-orm";
 
 import { getDb, schema } from "@/db";
+import { assertDemoDatabase } from "@/db/demo-guard";
 import { createDraftInvoice, issueInvoice } from "@/modules/billing/invoices";
 import {
   addManualLine,
@@ -20,6 +21,7 @@ const DEMO_EMAIL = "demo@clerq.local";
 const d = (iso: string) => new Date(`${iso}T00:00:00Z`);
 
 async function main() {
+  assertDemoDatabase();
   const db = getDb();
 
   const [user] = await db

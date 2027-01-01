@@ -176,7 +176,7 @@ const PROBES: Record<Permission, (c: Caller) => Promise<unknown>> = {
       footerNote: null,
     }),
   "settings.manageUpdates": (c) =>
-    c.system.setUpdateChecksEnabled({ enabled: true }),
+    c.system.setUpdateChecksEnabledByBusiness({ enabled: true }),
   "data.export": (c) => c.dataExport.everything(),
   "apiKeys.manage": (c) => c.apiKeys.list(),
 };

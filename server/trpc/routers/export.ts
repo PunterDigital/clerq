@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { getDb } from "@/db";
 import { storedReceiptBytes } from "@/modules/expenses/storage";
 import { exportBusinessData } from "@/modules/export/service";
+import { recordExport } from "@/server/history";
 import { downloadLimits, takeUse, waitText } from "@/server/usage-limit";
 
 import { createTRPCRouter, permissionProcedure } from "../init";
@@ -37,6 +38,11 @@ export const exportRouter = createTRPCRouter({
         message: "This export is too large to return at once - download it from /api/export",
       });
     }
+    await recordExport(
+      ctx.headers,
+      { businessId: ctx.businessId, userId: ctx.session.user.id },
+      "all data (JSON)",
+    );
     return exportBusinessData(getDb(), ctx.businessId);
   }),
 });

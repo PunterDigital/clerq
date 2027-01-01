@@ -101,10 +101,11 @@ const t = initTRPC.context<TRPCContext>().create({
   // Surface the first issue's human-readable message instead, and expose the
   // structured issues under `data.zodError` for forms that want field detail.
   errorFormatter({ shape, error }) {
-    // A database error's text (SQL, params) never reaches the client (#5584).
+    // An unexpected error's text never reaches the client (#5584, #7261).
     const message = publicErrorMessage(error);
     if (message !== error.message) {
-      return { ...shape, message };
+      // Nor does the stack, which starts with that text (development only).
+      return { ...shape, message, data: { ...shape.data, stack: undefined } };
     }
     if (error.cause instanceof ZodError) {
       const [firstIssue] = error.cause.issues;
@@ -122,7 +123,25 @@ const t = initTRPC.context<TRPCContext>().create({
 
 export const createTRPCRouter = t.router;
 export const createCallerFactory = t.createCallerFactory;
-export const publicProcedure = t.procedure;
+// Postgres can't store a NUL character in text, so such input would only fail
+// later, as a database error. Refused here for every procedure, and with them
+// the API and the AI tools, which go through the same ones (#7261).
+export const publicProcedure = t.procedure.use(async ({ getRawInput, next }) => {
+  if (hasNul(await getRawInput())) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Text can't contain NUL characters",
+    });
+  }
+  return next();
+});
+
+function hasNul(value: unknown): boolean {
+  if (typeof value === "string") return value.includes("\0");
+  if (Array.isArray(value)) return value.some(hasNul);
+  if (typeof value !== "object" || value === null || value instanceof Date) return false;
+  return Object.entries(value).some(([key, held]) => hasNul(key) || hasNul(held));
+}
 
 // A signed-in caller, by browser session or API key. Not exported: an API key
 // may only reach business-scoped procedures (below), never account-level ones.

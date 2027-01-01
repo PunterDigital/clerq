@@ -12,6 +12,7 @@
 import { eq } from "drizzle-orm";
 
 import { getDb, schema } from "@/db";
+import { assertDemoDatabase } from "@/db/demo-guard";
 import { createClient } from "@/modules/clients/service";
 import { createProject } from "@/modules/projects/service";
 import { createTask } from "@/modules/projects/tasks-service";
@@ -36,6 +37,7 @@ const jitter = (i: number, span: number, base: number) =>
 type Row = { id: string };
 
 async function main() {
+  assertDemoDatabase();
   const db = getDb();
 
   const existing = await db
