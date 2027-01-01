@@ -138,6 +138,9 @@
   color: var(--text-muted);
   margin: 6px 0 0;
 }
+.formSubSpaced {
+  margin-bottom: 24px;
+}
 .google {
   width: 100%;
   display: flex;

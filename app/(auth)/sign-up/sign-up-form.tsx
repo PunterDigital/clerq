@@ -41,6 +41,7 @@ export function SignUpForm({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [confirmAddress, setConfirmAddress] = useState(false);
   const requireConsent = useRequireConsent();
   const [acceptedTerms, setAcceptedTerms] = useState(false);
 
@@ -52,18 +53,39 @@ export function SignUpForm({
     }
     setError(null);
     setPending(true);
-    const { error: signUpError } = await authClient.signUp.email({
+    const { data, error: signUpError } = await authClient.signUp.email({
       name,
       email,
       password,
+      // Kept in the link of the verification mail, if there is one.
+      callbackURL: destination,
     });
     if (signUpError) {
       setPending(false);
       setError(signUpError.message ?? "Could not create your account");
       return;
     }
+    // No session yet: this instance wants the address confirmed first (#7204).
+    // An address that already has an account gets the same answer.
+    if (!data.token) {
+      setPending(false);
+      setConfirmAddress(true);
+      return;
+    }
     router.push(destination);
     router.refresh();
+  }
+
+  if (confirmAddress) {
+    return (
+      <div role="status">
+        <h1 className={styles.formTitle}>Check your mail</h1>
+        <p className={styles.formSub}>
+          We have sent a mail to {email}. Use the link in it to confirm your
+          address, then sign in.
+        </p>
+      </div>
+    );
   }
 
   return (

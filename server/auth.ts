@@ -6,6 +6,8 @@ import { mcp } from "better-auth/plugins";
 import { getDb, schema } from "@/db";
 import { isAllowedRedirectUri } from "@/lib/oauth-redirect";
 import { CLERQ_SCOPES } from "@/lib/oauth-scopes";
+import { isEmailVerificationRequired } from "@/lib/mail-config";
+import { sendExistingAccountMail, sendVerificationMail } from "@/server/account-mail";
 import { retireRefreshToken } from "@/server/mcp/connections";
 import {
   clearSignInTries,
@@ -154,12 +156,27 @@ const mcpOptions = {
 function createAuth() {
   const googleClientId = process.env.GOOGLE_CLIENT_ID;
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const verifyEmail = isEmailVerificationRequired();
 
   return betterAuth({
     database: drizzleAdapter(getDb(), { provider: "pg", schema }),
     emailAndPassword: {
       enabled: true,
+      // Off unless the operator switched it on (#7204). Sign-up then answers the
+      // same for an address that has an account, and nobody is signed in before
+      // the address is confirmed. Sessions from before are ended in
+      // server/session.ts.
+      requireEmailVerification: verifyEmail,
+      onExistingUserSignUp: async ({ user }) => sendExistingAccountMail(user.email),
     },
+    emailVerification: verifyEmail
+      ? {
+          // For accounts that exist already: signing in sends the mail.
+          sendOnSignIn: true,
+          sendVerificationEmail: async ({ user, token, url }) =>
+            sendVerificationMail(user.email, token, url),
+        }
+      : undefined,
     hooks: { before: beforeRequest, after: afterRequest },
     advanced: { ipAddress: clientIpOptions() },
     // Over HTTP this answers the whole token row, refresh token included, to

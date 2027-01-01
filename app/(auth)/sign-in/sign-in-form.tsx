@@ -32,7 +32,11 @@ export function SignInForm({
     });
     if (signInError) {
       setPending(false);
-      setError(signInError.message ?? "Could not sign you in");
+      setError(
+        signInError.code === "EMAIL_NOT_VERIFIED"
+          ? "Please confirm your email address first. We have sent you a mail with a link. Sign in again after you have used it."
+          : (signInError.message ?? "Could not sign you in"),
+      );
       return;
     }
     router.push(destination);

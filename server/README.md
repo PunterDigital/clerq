@@ -11,6 +11,8 @@ between the Next.js app and the domain modules in `/modules`.
 - `sign-in-limit.ts` - password tries per account (ten, then one a minute),
   counted in the database. A browser that signed in before has its own count,
   so a stranger's guesses don't keep the owner out.
+- `mail.ts`, `account-mail.ts` - outgoing mail over SMTP, only when it is
+  configured (`lib/mail-config.ts`), and the mails about someone's own account.
 - `membership.ts` - resolves a user's active business (oldest membership
   until multi-entity switching lands in Phase 4).
 - `updates.ts` - self-hosted update checking: compares the running build

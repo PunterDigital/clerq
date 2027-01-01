@@ -126,6 +126,13 @@ For an instance you rely on, set `CLERQ_TAG` in `.env` to a
 `CLERQ_TAG=1.11.4`. Without it you get the newest release each time you pull the
 image. With it, you update when you change the number.
 
+### Send mail and verify email addresses (optional)
+
+Set the `SMTP_*` and `MAIL_FROM` values in `.env` (see `.env.example`) to let
+Clerq send mail. Any SMTP server works. Once a mail has arrived, you can also set
+`CLERQ_REQUIRE_EMAIL_VERIFICATION=1`: then everyone confirms their email address
+before they can use their account, people who signed up earlier included.
+
 ### Make yourself a platform admin
 
 The System Administration area (cross-tenant stats and moderation) requires an
@@ -136,6 +143,7 @@ in the app, then bootstrap yourself from the running container:
 docker compose exec app node grant-admin.mjs you@example.com
 ```
 
+It shows the account and asks you to confirm (add `--yes` to skip the question).
 It's idempotent, so re-running is harmless. Once you're in, grant any other
 admins from System Administration → Users. (Contributors running from a source
 checkout can use `pnpm admin:grant <email>` instead.)
