@@ -3,8 +3,11 @@
 #   migration runner in docker-compose (it has drizzle-kit and the
 #   migrations folder).
 # - runner: minimal production image from Next.js standalone output.
+#
+# The Node image is pinned to a digest, so the same commit builds on the same
+# base. Dependabot raises it; both lines must stay the same.
 
-FROM node:26-alpine AS base
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 # Node 25+ no longer ships corepack, so install it from npm. It still reads
@@ -31,7 +34,7 @@ RUN pnpm build:grant-admin
 
 # Starts from the plain Node image, not from base: the app never runs a package
 # manager, so corepack stays in the build stages.
-FROM node:26-alpine AS runner
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runner
 WORKDIR /app
 # Set by the release workflow from the pushed git tag (e.g. "1.3.1", no "v"
 # prefix - see .github/workflows/release.yml). Empty for a local/source

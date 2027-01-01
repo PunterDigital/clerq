@@ -121,6 +121,11 @@ trying it locally; set `POSTGRES_PASSWORD` and `BETTER_AUTH_SECRET` (see
 `.env.example`) before exposing it anywhere. Clerq refuses to start with the
 example secret once other machines can reach it.
 
+For an instance you rely on, set `CLERQ_TAG` in `.env` to a
+[released version](https://github.com/PunterDigital/clerq/releases), for example
+`CLERQ_TAG=1.11.4`. Without it you get the newest release each time you pull the
+image. With it, you update when you change the number.
+
 ### Make yourself a platform admin
 
 The System Administration area (cross-tenant stats and moderation) requires an
