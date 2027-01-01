@@ -1,10 +1,7 @@
 import { getDb } from "@/db";
 import { streamChunks } from "@/lib/chunk-stream";
-import {
-  MAX_ARCHIVE_BYTES,
-  MAX_ARCHIVE_FILES,
-  receiptsArchive,
-} from "@/modules/expenses/receipts-archive";
+import { MAX_ZIP_BYTES, MAX_ZIP_FILES } from "@/lib/zip-stream";
+import { receiptsArchive } from "@/modules/expenses/receipts-archive";
 import { getReceiptDataUrl, listExpenseReceipts } from "@/modules/expenses/service";
 import { resolveDownloadAccess, tooManyDownloads } from "@/server/download-access";
 
@@ -71,7 +68,7 @@ export async function GET(req: Request): Promise<Response> {
   }
 
   const bytes = rows.reduce((sum, row) => sum + row.receiptLength, 0);
-  if (rows.length > MAX_ARCHIVE_FILES || bytes > MAX_ARCHIVE_BYTES) {
+  if (rows.length > MAX_ZIP_FILES || bytes > MAX_ZIP_BYTES) {
     return new Response("Too many receipts for one download - choose a shorter period", {
       status: 413,
     });

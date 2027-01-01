@@ -8,6 +8,7 @@ import { getActiveMembership } from "@/server/membership";
 import { getEffectiveSession } from "@/server/session";
 import {
   downloadLimits,
+  secondsToWait,
   takeUse,
   waitText,
   type DownloadKind,
@@ -58,7 +59,15 @@ export async function resolveDownloadAccess(
 
 // Counts one bulk download; the answer to give when there were too many.
 export function tooManyDownloads(kind: DownloadKind, userId: string): Response | null {
-  const wait = takeUse(downloadLimits(kind, userId));
+  return refusedFor(takeUse(downloadLimits(kind, userId)));
+}
+
+// The same answer without counting, to ask before a download starts.
+export function wouldBeTooManyDownloads(kind: DownloadKind, userId: string): Response | null {
+  return refusedFor(secondsToWait(downloadLimits(kind, userId)));
+}
+
+function refusedFor(wait: number): Response | null {
   if (wait === 0) return null;
   return new Response(`That's a lot of downloads at once - try again ${waitText(wait)}`, {
     status: 429,

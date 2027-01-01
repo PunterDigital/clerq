@@ -1,17 +1,12 @@
-import { eq } from "drizzle-orm";
-
-import { getDb, schema } from "@/db";
+import { getDb } from "@/db";
 import { recordEinvoiceSent } from "@/modules/billing/credit-notes";
-import { getInvoice } from "@/modules/billing/lifecycle";
-import { buildInvoicePdfData } from "@/modules/billing/pdf-data";
-import { facturXFor } from "@/modules/einvoice/service";
 import { getBusinessSuspension } from "@/modules/platform/service";
 import {
   mayRecordEinvoiceSent,
   resolveDownloadAccess,
 } from "@/server/download-access";
 import { verifyInvoicePdfToken } from "@/server/mcp/pdf-link";
-import { buildInvoicePdf } from "@/server/pdf/invoice-document";
+import { invoicePdf } from "@/server/pdf/documents";
 
 // Resolve the business this request may read, by either auth path:
 //   - a browser session cookie (the download button in the web app), or
@@ -60,72 +55,21 @@ export async function GET(
   const { businessId, markSent } = resolved;
 
   const db = getDb();
-  const invoice = await getInvoice(db, businessId, invoiceId);
-  if (!invoice) {
+  const pdf = await invoicePdf(db, businessId, invoiceId);
+  if (!pdf) {
     return new Response("Not found", { status: 404 });
   }
-
-  const [businessRow] = await db
-    .select({
-      name: schema.business.name,
-      address: schema.business.address,
-      taxConfig: schema.business.taxConfig,
-      branding: schema.business.branding,
-      iban: schema.business.iban,
-      bic: schema.business.bic,
-    })
-    .from(schema.business)
-    .where(eq(schema.business.id, businessId));
-  const branding = (businessRow.branding ?? {}) as {
-    logoDataUrl?: string;
-    brandColor?: string;
-    footerNote?: string;
-  };
-  const [clientRow] = await db
-    .select({
-      name: schema.client.name,
-      address: schema.client.address,
-      companyNumber: schema.client.companyNumber,
-      vatNumber: schema.client.vatNumber,
-    })
-    .from(schema.client)
-    .where(eq(schema.client.id, invoice.clientId));
-
-  const data = buildInvoicePdfData({
-    invoice,
-    business: {
-      name: businessRow.name,
-      address: businessRow.address,
-      vatNumber:
-        ((businessRow.taxConfig ?? {}) as { vatNumber?: string }).vatNumber ??
-        null,
-      brandColor: branding.brandColor ?? null,
-      logoDataUrl: branding.logoDataUrl ?? null,
-      footerNote: branding.footerNote ?? null,
-      iban: businessRow.iban,
-      bic: businessRow.bic,
-    },
-    client: clientRow,
-  });
-
-  // Issued e-invoices also carry their Factur-X XML (#5041); drafts never do.
-  const facturX =
-    invoice.status === "draft" ? null : await facturXFor(db, businessId, invoiceId);
-  const pdf = await buildInvoicePdf(data, { facturX });
-  if (facturX && markSent) {
+  if (pdf.isEinvoice && markSent) {
     // A PDF carrying Factur-X is an e-invoice once it leaves (#5042), when
     // the caller could void the invoice (#5583).
     await recordEinvoiceSent(db, businessId, invoiceId);
   }
-  const filename = invoice.number
-    ? `invoice-${invoice.number}.pdf`
-    : "draft-invoice.pdf";
   // attachment, not inline: the button says download, and some browser
   // PDF-viewer configurations render an inline response as a blank tab.
-  return new Response(new Uint8Array(pdf), {
+  return new Response(new Uint8Array(pdf.bytes), {
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Content-Disposition": `attachment; filename="${pdf.filename}"`,
     },
   });
 }

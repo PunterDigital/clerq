@@ -138,6 +138,13 @@ describe("file-download routes refuse anonymous requests", () => {
     expect(await res.text()).toBe("Sign in first");
   });
 
+  it("serves no download of all invoices without a session", async () => {
+    const { GET } = await import("@/app/api/invoices/download/route");
+    const res = await GET(new Request("http://localhost/api/invoices/download?format=csv"));
+    expect(res.status).toBe(401);
+    expect(await res.text()).toBe("Sign in first");
+  }, 30_000);
+
   it("serves no expense-receipts zip without a session", async () => {
     const { GET } = await import("@/app/api/expenses/receipts/route");
     const res = await GET(
@@ -307,6 +314,7 @@ const PROTECTED_ROUTES = [
   "api/credit-notes/[creditNoteId]/pdf/route.ts",
   "api/credit-notes/[creditNoteId]/einvoice/route.ts",
   "api/expenses/receipts/route.ts",
+  "api/invoices/download/route.ts",
   "api/expenses/[expenseId]/receipt/route.ts",
   "api/export/route.ts",
   "api/mcp/route.ts",

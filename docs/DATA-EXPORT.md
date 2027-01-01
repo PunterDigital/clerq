@@ -22,6 +22,32 @@ The export always reflects the caller's active business only; a business you
 are not a member of can never appear in the file. A suspended business cannot
 be exported (its data is preserved but inaccessible, like every other action).
 
+## Invoices as files
+
+_Settings → Data → "Download all invoices"_ (or
+`GET /api/invoices/download`, same permission, up to 10 times in 10 minutes per
+person) gives every issued invoice and credit note as files. Drafts are left
+out; void and credited invoices are in.
+
+| `format` | What you get |
+| -------- | ------------ |
+| `pdf`    | A zip with one PDF per document. With e-invoicing on, the PDFs carry their Factur-X XML. |
+| `xml`    | A zip with one Peppol BIS 3.0 XML file per document. Needs e-invoicing to be on. |
+| `csv`    | One file with a row per invoice line (UTF-8, comma separated). |
+
+`from` and `to` (`YYYY-MM-DD`, both included, by issue date) choose a period;
+without them you get everything. `check=1` only answers whether the download can
+start (204) or why not.
+
+A document that can't be made, such as an invoice that misses something the
+e-invoice format needs, is named with the reason in `not-included.txt` inside the
+zip. Downloading an e-invoice counts as sending it, as it does for one invoice.
+
+The CSV repeats the document's details on each of its lines. Amounts are in major
+units with a dot (`1250.00`). Credit notes have negative line totals, subtotal,
+tax and total; their unit price stays positive. Text that a spreadsheet would run
+as a formula starts with `'`.
+
 ## File format
 
 A single JSON object. The current `formatVersion` is `1`.
