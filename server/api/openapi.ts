@@ -611,7 +611,7 @@ export function pathParams(path: string): string[] {
 
 const ERROR_RESPONSES = {
   BadRequest: [400, "The request body isn't JSON."],
-  Unauthorized: [401, "No key, an unknown or revoked key, or its creator left the business."],
+  Unauthorized: [401, "No key, an unknown, ended or revoked key, or its creator left the business."],
   Forbidden: [403, "The key is read only, or its creator lacks the permission."],
   NotFound: [404, "No such record (or it belongs to another business)."],
   Conflict: [409, "The record's state doesn't allow it."],

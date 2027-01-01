@@ -8,6 +8,7 @@ import { and, desc, eq, ilike, inArray, isNull, lt, or } from "drizzle-orm";
 
 import type { Db } from "@/db";
 import { schema } from "@/db";
+import { MAX_LIST_ROWS } from "@/lib/limits";
 import { likeContains } from "@/lib/search";
 
 // Flips sent invoices past their due date to overdue for one business.
@@ -72,7 +73,7 @@ export async function listInvoices(
     .innerJoin(schema.client, eq(schema.invoice.clientId, schema.client.id))
     .where(and(...filters))
     .orderBy(desc(schema.invoice.createdAt))
-    .limit(opts.limit ?? Number.MAX_SAFE_INTEGER);
+    .limit(opts.limit ?? MAX_LIST_ROWS);
 }
 
 export async function getInvoice(

@@ -91,6 +91,20 @@ export function telemetryLimits(ip: string | null): UsageLimit[] {
   ];
 }
 
+// Everything a browser asks for, per person (#7213). Far above what the pages
+// need; a script has the API, with its own limit per key. Pages themselves don't
+// count: they read on the server.
+const REQUESTS_PER_MINUTE = { trpc: 600, file: 120 } as const;
+
+export function requestLimits(
+  kind: keyof typeof REQUESTS_PER_MINUTE,
+  userId: string,
+): UsageLimit[] {
+  return [
+    { key: `${kind}:user:${userId}`, max: REQUESTS_PER_MINUTE[kind], windowMs: MINUTE },
+  ];
+}
+
 // "in 4 minutes", "in 1 hour": for the message someone sees at a limit.
 export function waitText(seconds: number): string {
   const minutes = Math.max(1, Math.ceil(seconds / 60));

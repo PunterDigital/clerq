@@ -25,6 +25,8 @@ type ApiKey = {
   createdBy: string;
   createdAt: Date;
   lastUsedAt: Date | null;
+  expiresAt: Date | null;
+  expired: boolean;
   revokedAt: Date | null;
 };
 
@@ -33,9 +35,22 @@ const SCOPE_LABEL = {
   write: "Read and write",
 } as const;
 
+// Days a new key works; "" is no end date.
+const END_DATES = [
+  { days: "", label: "No end date" },
+  { days: "30", label: "After 30 days" },
+  { days: "90", label: "After 90 days" },
+  { days: "365", label: "After a year" },
+];
+
+const SELECT_CLASS =
+  "h-9 w-48 rounded-md border bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40";
+
+const isLive = (key: ApiKey) => !key.revokedAt && !key.expired;
+
 export function ApiKeysManager({ keys }: { keys: ApiKey[] }) {
-  const live = keys.filter((k) => !k.revokedAt);
-  const revoked = keys.filter((k) => k.revokedAt);
+  const live = keys.filter(isLive);
+  const stopped = keys.filter((key) => !isLive(key));
 
   return (
     <>
@@ -54,13 +69,13 @@ export function ApiKeysManager({ keys }: { keys: ApiKey[] }) {
           ) : (
             live.map((key) => <KeyRow key={key.id} apiKey={key} />)
           )}
-          {revoked.length > 0 ? (
+          {stopped.length > 0 ? (
             <details className="text-sm">
               <summary className="cursor-pointer text-muted-foreground">
-                Revoked keys ({revoked.length})
+                Revoked and ended keys ({stopped.length})
               </summary>
               <div className="mt-3 flex flex-col gap-3">
-                {revoked.map((key) => (
+                {stopped.map((key) => (
                   <KeyRow key={key.id} apiKey={key} />
                 ))}
               </div>
@@ -77,6 +92,7 @@ function CreateKey() {
   const trpc = useTRPC();
   const [name, setName] = useState("");
   const [scope, setScope] = useState<"read" | "write">("read");
+  const [endsAfter, setEndsAfter] = useState("");
   const [created, setCreated] = useState<{ name: string; key: string } | null>(
     null,
   );
@@ -143,7 +159,11 @@ function CreateKey() {
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            create.mutate({ name: name.trim(), scope });
+            create.mutate({
+              name: name.trim(),
+              scope,
+              expiresInDays: endsAfter ? Number(endsAfter) : undefined,
+            });
           }}
           className="flex flex-col gap-4"
         >
@@ -164,10 +184,25 @@ function CreateKey() {
               id="api-key-scope"
               value={scope}
               onChange={(e) => setScope(e.target.value as "read" | "write")}
-              className="h-9 w-48 rounded-md border bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40"
+              className={SELECT_CLASS}
             >
               <option value="read">{SCOPE_LABEL.read}</option>
               <option value="write">{SCOPE_LABEL.write}</option>
+            </select>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="api-key-end">Stops working</Label>
+            <select
+              id="api-key-end"
+              value={endsAfter}
+              onChange={(e) => setEndsAfter(e.target.value)}
+              className={SELECT_CLASS}
+            >
+              {END_DATES.map(({ days, label }) => (
+                <option key={label} value={days}>
+                  {label}
+                </option>
+              ))}
             </select>
           </div>
           {create.error ? (
@@ -195,11 +230,14 @@ function KeyRow({ apiKey }: { apiKey: ApiKey }) {
     trpc.apiKeys.revoke.mutationOptions({ onSuccess: () => router.refresh() }),
   );
 
+  const lastUse = apiKey.lastUsedAt
+    ? `last used ${formatDate(apiKey.lastUsedAt)}`
+    : "never used";
   const usage = apiKey.revokedAt
     ? `revoked ${formatDate(apiKey.revokedAt)}`
-    : apiKey.lastUsedAt
-      ? `last used ${formatDate(apiKey.lastUsedAt)}`
-      : "never used";
+    : apiKey.expiresAt
+      ? `${apiKey.expired ? "ended" : "works until"} ${formatDate(apiKey.expiresAt)} · ${lastUse}`
+      : lastUse;
 
   return (
     <div
@@ -218,7 +256,7 @@ function KeyRow({ apiKey }: { apiKey: ApiKey }) {
           </p>
         ) : null}
       </div>
-      {apiKey.revokedAt ? null : confirming ? (
+      {!isLive(apiKey) ? null : confirming ? (
         <>
           <Button
             type="button"

@@ -33,6 +33,7 @@ test("API keys: create one, use it, revoke it", async ({ request }) => {
   const name = `E2E key ${Date.now()}`;
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("Access").selectOption("write");
+  await page.getByLabel("Stops working").selectOption({ label: "After 90 days" });
   await page.getByRole("button", { name: "Create key" }).click();
 
   const shown = page.getByTestId("new-api-key");
@@ -43,6 +44,7 @@ test("API keys: create one, use it, revoke it", async ({ request }) => {
   const row = page.getByTestId("api-key-row").filter({ hasText: name });
   await expect(row).toContainText("Read and write");
   await expect(row).toContainText("never used");
+  await expect(row).toContainText("works until");
   await expect(row).toContainText(key.slice(0, 12));
 
   // Use it: the health endpoint answers as the demo business.
@@ -72,7 +74,7 @@ test("API keys: create one, use it, revoke it", async ({ request }) => {
   // Revoke it: the next request is refused.
   await row.getByRole("button", { name: "Revoke" }).click();
   await row.getByRole("button", { name: "Confirm revoke" }).click();
-  await page.getByText(/Revoked keys/).click();
+  await page.getByText(/Revoked and ended keys/).click();
   await expect(row).toContainText("revoked");
   await expect(row.getByRole("button", { name: "Revoke" })).toHaveCount(0);
 

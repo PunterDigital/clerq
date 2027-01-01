@@ -61,6 +61,27 @@ test("security headers are set and the CSP blocks nothing on the main pages", as
   expect(violations).toEqual([]);
 });
 
+test("each page has its own script value, and its own scripts carry it (#7285)", async ({
+  page,
+}) => {
+  const valueOf = async (path: string) => {
+    const res = await page.request.get(path);
+    const policy = res.headers()["content-security-policy-report-only"] ?? "";
+    const value = /'nonce-([^']+)'/.exec(policy)?.[1];
+    expect(value, path).toBeTruthy();
+    const scripts = (await res.text()).match(/<script\b[^>]*>/g) ?? [];
+    expect(scripts.length, path).toBeGreaterThan(0);
+    expect(scripts.filter((tag) => !tag.includes(`nonce="${value}"`)), path).toEqual([]);
+    return value;
+  };
+  expect(await valueOf("/clients")).not.toBe(await valueOf("/clients"));
+  await valueOf("/sign-in");
+
+  // Files and the API have no page to protect.
+  const api = await page.request.get("/api/v1/openapi.json");
+  expect(api.headers()["content-security-policy-report-only"]).toBeUndefined();
+});
+
 test("tRPC refuses a form-encoded mutation", async ({ page }) => {
   const res = await page.request.post("/api/trpc/clients.create", {
     multipart: { name: "Form CSRF probe" },

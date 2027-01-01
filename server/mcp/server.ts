@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { INSTRUCTIONS, READ, RISKY, TEXT_IS_DATA, WRITE } from "./annotations";
 import type { ClerqCaller } from "./caller";
 import { signInvoicePdfToken } from "./pdf-link";
 import { runTool, toolJson } from "./result";
@@ -219,13 +220,17 @@ export type ClerqMcpOptions = {
 // runTool rather than throwing.
 export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
   const { caller, businessId, baseUrl } = opts;
-  const server = new McpServer({ name: "clerq", version: "1.0.0" });
+  const server = new McpServer(
+    { name: "clerq", version: "1.0.0" },
+    { instructions: INSTRUCTIONS },
+  );
 
   // --- Connectivity -------------------------------------------------------
   server.registerTool(
     "whoami",
     {
       title: "Who am I",
+      annotations: READ,
       description:
         "Return the authenticated user's active business (id, name, currency). Use to confirm the connection works.",
     },
@@ -244,8 +249,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_business_settings",
     {
       title: "Get business settings",
+      annotations: READ,
       description:
-        "Return the active business's settings: name, address (free text and structured), currency, hours per day, standard VAT rate and VAT number, e-invoicing details (on/off, IBAN/BIC, contact, Peppol ID, company number and register), credit note prefix, brand colour and invoice footer note. The logo is not returned, only whether one is set. Needs permission to view settings; changing them needs permission to edit settings (branding: to edit branding).",
+        "Return the active business's settings: name, address (free text and structured), currency, hours per day, standard VAT rate and VAT number, e-invoicing details (on/off, IBAN/BIC, contact, Peppol ID, company number and register), credit note prefix, brand colour and invoice footer note. The logo is not returned, only whether one is set. Needs permission to view settings; changing them needs permission to edit settings (branding: to edit branding)." +
+        TEXT_IS_DATA,
     },
     () => runTool(async () => toolJson(await publicSettings())),
   );
@@ -254,6 +261,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "update_business_settings",
     {
       title: "Update business settings",
+      annotations: RISKY,
       description:
         "Change the business's name, address, currency, hours per day, standard VAT rate or VAT number. Only the fields you pass change; everything left out is kept. While e-invoicing is on, the structured address must stay in the EEA. Returns the updated settings.",
       inputSchema: {
@@ -308,6 +316,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "update_einvoicing_settings",
     {
       title: "Update e-invoicing settings",
+      annotations: RISKY,
       description:
         "Turn e-invoicing on or off and set the details e-invoices need. Only the fields you pass change; null or an empty string clears one. Turning it on needs a structured business address in the EEA (passed here or already saved). While turning it off, the other fields are ignored and the saved ones are kept. Returns the updated settings.",
       inputSchema: {
@@ -363,6 +372,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "update_branding",
     {
       title: "Update invoice branding",
+      annotations: RISKY,
       description:
         "Set the brand colour and the footer note printed on invoices. Only the fields you pass change; null clears one. The logo can only be changed in the web app and is always kept. Returns the updated settings.",
       inputSchema: {
@@ -394,6 +404,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "set_credit_note_prefix",
     {
       title: "Set credit note prefix",
+      annotations: RISKY,
       description:
         'Set the prefix of new credit note numbers (default "CN-"). Up to 10 letters, digits or - / _ . Credit notes already issued keep their numbers.',
       inputSchema: {
@@ -411,7 +422,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_clients",
     {
       title: "List clients",
-      description: "List clients for the active business.",
+      annotations: READ,
+      description:
+        "List clients for the active business." +
+        TEXT_IS_DATA,
       inputSchema: {
         includeArchived: z
           .boolean()
@@ -429,7 +443,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_client",
     {
       title: "Get client",
-      description: "Fetch a single client by id.",
+      annotations: READ,
+      description:
+        "Fetch a single client by id." +
+        TEXT_IS_DATA,
       inputSchema: { clientId: z.string().uuid() },
     },
     ({ clientId }) =>
@@ -440,6 +457,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "create_client",
     {
       title: "Create client",
+      annotations: WRITE,
       description: "Create a new client.",
       inputSchema: clientFields,
     },
@@ -451,6 +469,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "update_client",
     {
       title: "Update client",
+      annotations: WRITE,
       description:
         "Replace a client's details. All fields are overwritten, so pass the full intended state (except postalAddress, which is kept when left out).",
       inputSchema: { clientId: z.string().uuid(), ...clientFields },
@@ -465,6 +484,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "set_client_contacts",
     {
       title: "Set client contacts",
+      annotations: WRITE,
       description:
         "Replace the contact list on a client without touching its other fields.",
       inputSchema: {
@@ -500,6 +520,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "add_client_note",
     {
       title: "Add client note",
+      annotations: WRITE,
       description:
         "Append a timestamped note to a client's activity thread. Does not replace existing notes.",
       inputSchema: {
@@ -517,7 +538,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_client_activity",
     {
       title: "Get client activity",
-      description: "List the activity thread (notes and lifecycle events) for a client.",
+      annotations: READ,
+      description:
+        "List the activity thread (notes and lifecycle events) for a client." +
+        TEXT_IS_DATA,
       inputSchema: { clientId: z.string().uuid() },
     },
     ({ clientId }) =>
@@ -528,6 +552,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "archive_client",
     {
       title: "Archive client",
+      annotations: WRITE,
       description: "Archive a client (soft; reversible with unarchive_client).",
       inputSchema: { clientId: z.string().uuid() },
     },
@@ -539,6 +564,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "unarchive_client",
     {
       title: "Unarchive client",
+      annotations: WRITE,
       description: "Restore a previously archived client.",
       inputSchema: { clientId: z.string().uuid() },
     },
@@ -552,8 +578,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_client_member_rates",
     {
       title: "List client member rates",
+      annotations: READ,
       description:
-        "List the per-client bill rates for team members on a client. Internal cost fields are included only if you have permission to view profit.",
+        "List the per-client bill rates for team members on a client. Internal cost fields are included only if you have permission to view profit." +
+        TEXT_IS_DATA,
       inputSchema: { clientId: z.string().uuid() },
     },
     ({ clientId }) =>
@@ -566,6 +594,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "set_client_member_rate",
     {
       title: "Set client member rate",
+      annotations: WRITE,
       description:
         "Set (or update) a team member's bill rate, optional internal cost and optional budget on a client. Keyed by (client, user); re-setting overwrites. Internal cost is only stored if you can view profit.",
       inputSchema: {
@@ -603,6 +632,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "remove_client_member_rate",
     {
       title: "Remove client member rate",
+      annotations: RISKY,
       description: "Remove a team member's rate from a client.",
       inputSchema: { clientId: z.string().uuid(), userId: z.string() },
     },
@@ -617,7 +647,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_projects",
     {
       title: "List projects",
-      description: "List projects, optionally filtered to one client.",
+      annotations: READ,
+      description:
+        "List projects, optionally filtered to one client." +
+        TEXT_IS_DATA,
       inputSchema: {
         clientId: z.string().uuid().optional().describe("Filter to this client."),
       },
@@ -630,8 +663,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_project",
     {
       title: "Get project",
+      annotations: READ,
       description:
-        "Fetch a single project by id. The client rate and budget are left out unless you may view clients or edit projects.",
+        "Fetch a single project by id. The client rate and budget are left out unless you may view clients or edit projects." +
+        TEXT_IS_DATA,
       inputSchema: { projectId: z.string().uuid() },
     },
     ({ projectId }) =>
@@ -642,6 +677,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "create_project",
     {
       title: "Create project",
+      annotations: WRITE,
       description: "Create a project for a client.",
       inputSchema: {
         name: z.string().describe("Project name."),
@@ -687,6 +723,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "update_project",
     {
       title: "Update project",
+      annotations: WRITE,
       description:
         "Replace a project's details. All fields are overwritten, so pass the full intended state.",
       inputSchema: {
@@ -718,7 +755,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_tasks",
     {
       title: "List tasks",
-      description: "List tasks for a project, including tracked seconds per task (only your own time if you can't view everyone's time).",
+      annotations: READ,
+      description:
+        "List tasks for a project, including tracked seconds per task (only your own time if you can't view everyone's time)." +
+        TEXT_IS_DATA,
       inputSchema: { projectId: z.string().uuid() },
     },
     ({ projectId }) =>
@@ -729,6 +769,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "create_task",
     {
       title: "Create task",
+      annotations: WRITE,
       description: "Add a task to a project.",
       inputSchema: {
         projectId: z.string().uuid(),
@@ -754,6 +795,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "update_task",
     {
       title: "Update task",
+      annotations: WRITE,
       description: "Replace a task's title, status and estimate.",
       inputSchema: {
         taskId: z.string().uuid(),
@@ -770,6 +812,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "set_task_status",
     {
       title: "Set task status",
+      annotations: WRITE,
       description: "Move a task to a new status.",
       inputSchema: { taskId: z.string().uuid(), status: taskStatus },
     },
@@ -783,6 +826,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "delete_task",
     {
       title: "Delete task",
+      annotations: RISKY,
       description:
         "Delete a task and its tracked time entries. This is permanent. Refused while any of the task's time is billed on an invoice line - release the time first (remove the draft's lines, delete the draft, or void the issued invoice).",
       inputSchema: { taskId: z.string().uuid() },
@@ -796,7 +840,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_running_timer",
     {
       title: "Get running timer",
-      description: "Return the caller's currently running timer, or null if none.",
+      annotations: READ,
+      description:
+        "Return the caller's currently running timer, or null if none." +
+        TEXT_IS_DATA,
     },
     () => runTool(async () => toolJson(await caller.time.running())),
   );
@@ -805,6 +852,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "start_timer",
     {
       title: "Start timer",
+      annotations: WRITE,
       description:
         "Start a timer on a task for the authenticated user. Stops any timer already running.",
       inputSchema: { taskId: z.string().uuid() },
@@ -817,6 +865,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "stop_timer",
     {
       title: "Stop timer",
+      annotations: WRITE,
       description:
         "Stop the caller's running timer. No-op (returns null) if nothing is running.",
     },
@@ -827,6 +876,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "log_time",
     {
       title: "Log time manually",
+      annotations: WRITE,
       description: "Log a completed time entry on a task.",
       inputSchema: {
         taskId: z.string().uuid(),
@@ -864,7 +914,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_task_time",
     {
       title: "List task time entries",
-      description: "List all time entries logged against a task.",
+      annotations: READ,
+      description:
+        "List all time entries logged against a task." +
+        TEXT_IS_DATA,
       inputSchema: { taskId: z.string().uuid() },
     },
     ({ taskId }) =>
@@ -875,6 +928,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "update_time_note",
     {
       title: "Update time entry note",
+      annotations: WRITE,
       description: "Set or clear the note on a time entry (pass null to clear).",
       inputSchema: {
         entryId: z.string().uuid(),
@@ -892,7 +946,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_invoices",
     {
       title: "List invoices",
-      description: "List invoices for the active business with client names.",
+      annotations: READ,
+      description:
+        "List invoices for the active business with client names." +
+        TEXT_IS_DATA,
     },
     () => runTool(async () => toolJson(await caller.invoices.list())),
   );
@@ -901,7 +958,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_invoice",
     {
       title: "Get invoice",
-      description: "Fetch an invoice with its line items.",
+      annotations: READ,
+      description:
+        "Fetch an invoice with its line items." +
+        TEXT_IS_DATA,
       inputSchema: { invoiceId: z.string().uuid() },
     },
     ({ invoiceId }) =>
@@ -912,6 +972,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "create_draft_invoice",
     {
       title: "Create draft invoice",
+      annotations: WRITE,
       description:
         "Create a draft invoice for a client. Standard tax treatment requires a standard VAT rate set in settings.",
       inputSchema: {
@@ -964,6 +1025,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "generate_invoice_from_time",
     {
       title: "Generate invoice lines from time",
+      annotations: WRITE,
       description:
         "Fill a draft invoice with lines built from unbilled, billable time. Groups by person+rate, by task, or into a single line. A nothing_to_bill result includes details explaining where the client's time is (already billed on which invoice, unpriced, timers still running). If entries carry rates in other currencies than the invoice's, the result lists them as missing_fx_rates - retry with fxRates supplying a conversion rate per currency.",
       inputSchema: {
@@ -1011,6 +1073,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "add_invoice_line",
     {
       title: "Add fixed-amount invoice line",
+      annotations: WRITE,
       description:
         "Add a manual fixed-amount line to a draft invoice. Amount is a plain decimal string in major units, e.g. \"1500\" or \"1500.00\".",
       inputSchema: {
@@ -1036,6 +1099,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "update_invoice_line",
     {
       title: "Edit an invoice line",
+      annotations: WRITE,
       description:
         "Edit a line on a draft invoice: its description and amount. Amount is a plain decimal string in major units, e.g. \"1500\" or \"1500.00\". Changing the amount replaces any hours x rate breakdown on the line with the amount you set. Draft invoices only.",
       inputSchema: {
@@ -1061,6 +1125,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "set_invoice_details",
     {
       title: "Set invoice dates",
+      annotations: WRITE,
       description:
         "Set the dated metadata of a draft invoice: the issue date (used and printed when it is issued - omit to issue at today's date), the due date, and the optional billing period. Each field replaces the current value; pass null to clear. Set both billing-period ends together or neither. Draft invoices only.",
       inputSchema: {
@@ -1129,6 +1194,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "set_invoice_notes",
     {
       title: "Set invoice notes",
+      annotations: WRITE,
       description:
         "Set the free-text notes printed at the foot of a draft invoice (just above the footer). Replaces any existing notes; pass an empty string to clear them. Draft invoices only.",
       inputSchema: {
@@ -1149,6 +1215,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "issue_invoice",
     {
       title: "Issue invoice",
+      annotations: RISKY,
       description:
         "Issue a draft invoice: assigns the next sequential number and marks it sent. Irreversible.",
       inputSchema: { invoiceId: z.string().uuid() },
@@ -1161,6 +1228,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "mark_invoice_paid",
     {
       title: "Mark invoice paid",
+      annotations: RISKY,
       description: "Mark an issued invoice as paid.",
       inputSchema: { invoiceId: z.string().uuid() },
     },
@@ -1174,6 +1242,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "void_invoice",
     {
       title: "Void invoice",
+      annotations: RISKY,
       description:
         "Void a sent or overdue invoice (e.g. to re-issue a corrected copy). The invoice keeps its number but no longer counts as revenue, and any time billed on it returns to the unbilled pool so it can be billed again. Only sent/overdue invoices can be voided; paid is locked and drafts are edited. Once an invoice went out as an e-invoice or has a credit note it can't be voided: use issue_credit_note instead. Optionally record a reason.",
       inputSchema: {
@@ -1196,6 +1265,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "issue_credit_note",
     {
       title: "Issue credit note",
+      annotations: RISKY,
       description:
         "Issue a credit note against a sent, overdue or paid invoice: the way to correct an issued invoice. It gets its own number (e.g. CN-2026-0001) and counts as negative revenue. Leave lines out to credit everything left on the invoice; or pass lines (invoiceLineId from get_invoice, amountMajor as a decimal string in the invoice's currency) to credit part of it. VAT follows the invoice. When credit notes cover a sent or overdue invoice in full, it becomes 'credited' and its billed time returns to unbilled.",
       inputSchema: {
@@ -1221,8 +1291,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_credit_notes",
     {
       title: "List credit notes",
+      annotations: READ,
       description:
-        "List the business's credit notes, newest first, with the client name and the credited invoice's number. Optionally only those of one invoice.",
+        "List the business's credit notes, newest first, with the client name and the credited invoice's number. Optionally only those of one invoice." +
+        TEXT_IS_DATA,
       inputSchema: { invoiceId: z.string().uuid().optional() },
     },
     ({ invoiceId }) =>
@@ -1236,7 +1308,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_credit_note",
     {
       title: "Get credit note",
-      description: "One credit note with its lines, totals, reason and the credited invoice.",
+      annotations: READ,
+      description:
+        "One credit note with its lines, totals, reason and the credited invoice." +
+        TEXT_IS_DATA,
       inputSchema: { creditNoteId: z.string().uuid() },
     },
     ({ creditNoteId }) =>
@@ -1247,8 +1322,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_credit_note_einvoice",
     {
       title: "Get credit note as an e-invoice (XML)",
+      annotations: READ,
       description:
-        "Return a credit note as a UBL 2.1 CreditNote in the Peppol BIS Billing 3.0 format (EN 16931), referencing the credited invoice, as XML text with a suggested filename. Needs e-invoicing on in the business settings. If something is missing, returns the list of what to fill in instead.",
+        "Return a credit note as a UBL 2.1 CreditNote in the Peppol BIS Billing 3.0 format (EN 16931), referencing the credited invoice, as XML text with a suggested filename. Needs e-invoicing on in the business settings. If something is missing, returns the list of what to fill in instead." +
+        TEXT_IS_DATA,
       inputSchema: { creditNoteId: z.string().uuid() },
     },
     ({ creditNoteId }) =>
@@ -1261,6 +1338,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "duplicate_invoice",
     {
       title: "Duplicate invoice",
+      annotations: WRITE,
       description:
         "Copy an invoice into a new editable draft with the same client, currency, tax setup and lines. The copy has no number or issue date and its lines are detached from the source's time entries.",
       inputSchema: { invoiceId: z.string().uuid() },
@@ -1275,6 +1353,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "delete_invoice",
     {
       title: "Delete draft invoice",
+      annotations: RISKY,
       description:
         "Permanently delete a draft invoice. Only drafts can be deleted - issued invoices are kept (void them instead). Any time entries billed on the draft are released back to the unbilled pool.",
       inputSchema: { invoiceId: z.string().uuid() },
@@ -1290,8 +1369,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_recurring_invoices",
     {
       title: "List recurring invoices",
+      annotations: READ,
       description:
-        "List the recurring invoices (retainers) for the active business, each with its client, cadence, next run date, status and template total.",
+        "List the recurring invoices (retainers) for the active business, each with its client, cadence, next run date, status and template total." +
+        TEXT_IS_DATA,
     },
     () => runTool(async () => toolJson(await caller.recurring.list())),
   );
@@ -1300,8 +1381,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_recurring_invoice",
     {
       title: "Get recurring invoice",
+      annotations: READ,
       description:
-        "Fetch a single recurring invoice by id, with its template lines, cadence, tax setup and stop conditions.",
+        "Fetch a single recurring invoice by id, with its template lines, cadence, tax setup and stop conditions." +
+        TEXT_IS_DATA,
       inputSchema: { scheduleId: z.string().uuid() },
     },
     ({ scheduleId }) =>
@@ -1312,8 +1395,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_recurring_invoice_history",
     {
       title: "List a recurring invoice's generated invoices",
+      annotations: READ,
       description:
-        "List the invoices a recurring invoice has already generated, newest first.",
+        "List the invoices a recurring invoice has already generated, newest first." +
+        TEXT_IS_DATA,
       inputSchema: { scheduleId: z.string().uuid() },
     },
     ({ scheduleId }) =>
@@ -1326,6 +1411,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "create_recurring_invoice",
     {
       title: "Create recurring invoice",
+      annotations: RISKY,
       description:
         "Create a recurring invoice (retainer): a template plus a cadence. Clerq drafts a new invoice each time it comes due, dated at the occurrence and due after the net terms. Standard tax treatment requires a standard VAT rate set in settings.",
       inputSchema: scheduleFields,
@@ -1346,6 +1432,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "update_recurring_invoice",
     {
       title: "Update recurring invoice",
+      annotations: RISKY,
       description:
         "Replace a recurring invoice's template and cadence wholesale: send the COMPLETE set of fields and lines, not just the ones you want to change (omitted lines are dropped). Fetch it first with get_recurring_invoice if unsure. Cadence changes apply from the schedule's current place in the series.",
       inputSchema: { scheduleId: z.string().uuid(), ...scheduleFields },
@@ -1369,6 +1456,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "set_recurring_invoice_status",
     {
       title: "Pause, resume or end a recurring invoice",
+      annotations: RISKY,
       description:
         'Change a recurring invoice\'s status. "paused" stops generation; resuming with "active" skips past any occurrences missed while paused (never back-bills). "ended" is terminal - it stops the schedule for good. Invoices already generated are always kept.',
       inputSchema: {
@@ -1386,6 +1474,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "generate_recurring_invoice_now",
     {
       title: "Generate the next recurring invoice now",
+      annotations: RISKY,
       description:
         "Generate the next scheduled invoice immediately instead of waiting for the sweep; the schedule then advances as usual. Returns how many invoices were generated and whether auto-issue succeeded.",
       inputSchema: { scheduleId: z.string().uuid() },
@@ -1400,6 +1489,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "delete_recurring_invoice",
     {
       title: "Delete recurring invoice",
+      annotations: RISKY,
       description:
         'Delete a recurring invoice and its template. Invoices it already generated are kept (they detach from the schedule). To stop billing but keep the record, set its status to "ended" instead.',
       inputSchema: { scheduleId: z.string().uuid() },
@@ -1422,8 +1512,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_expenses",
     {
       title: "List expenses",
+      annotations: READ,
       description:
-        "List business expenses with their tags, optionally filtered to paid or unpaid and to expenses carrying any of the given tags. Receipt files are omitted from the list.",
+        "List business expenses with their tags, optionally filtered to paid or unpaid and to expenses carrying any of the given tags. Receipt files are omitted from the list." +
+        TEXT_IS_DATA,
       inputSchema: {
         status: z
           .enum(["unpaid", "paid"])
@@ -1456,8 +1548,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_expense_tags",
     {
       title: "List expense tags",
+      annotations: READ,
       description:
-        "List the business's expense tags (name, colour) with how many expenses carry each.",
+        "List the business's expense tags (name, colour) with how many expenses carry each." +
+        TEXT_IS_DATA,
       inputSchema: {},
     },
     () =>
@@ -1468,8 +1562,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_expense",
     {
       title: "Get expense",
+      annotations: READ,
       description:
-        "Fetch a single expense. The receipt file itself is not returned, only whether one is attached.",
+        "Fetch a single expense. The receipt file itself is not returned, only whether one is attached." +
+        TEXT_IS_DATA,
       inputSchema: { expenseId: z.string().uuid() },
     },
     ({ expenseId }) =>
@@ -1485,6 +1581,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "create_expense",
     {
       title: "Create expense",
+      annotations: WRITE,
       description:
         "Record a business expense. Upload a receipt file through the web app; this tool creates the expense without one.",
       inputSchema: {
@@ -1521,6 +1618,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "set_expense_tags",
     {
       title: "Set expense tags",
+      annotations: WRITE,
       description:
         "Replace an expense's tags with exactly these names (an empty list removes them all). Unknown names are created. Nothing else on the expense changes.",
       inputSchema: {
@@ -1561,6 +1659,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "mark_expense_paid",
     {
       title: "Mark expense paid",
+      annotations: WRITE,
       description: "Mark an expense as paid (records the time it was paid).",
       inputSchema: { expenseId: z.string().uuid() },
     },
@@ -1576,6 +1675,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "mark_expense_unpaid",
     {
       title: "Mark expense unpaid",
+      annotations: WRITE,
       description: "Return an expense to unpaid (clears its paid timestamp).",
       inputSchema: { expenseId: z.string().uuid() },
     },
@@ -1591,6 +1691,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "delete_expense",
     {
       title: "Delete expense",
+      annotations: RISKY,
       description: "Delete an expense permanently.",
       inputSchema: { expenseId: z.string().uuid() },
     },
@@ -1602,6 +1703,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_invoice_pdf_link",
     {
       title: "Get invoice PDF download link",
+      annotations: WRITE,
       description:
         "Return a short-lived (15 minute) signed URL to download the invoice as a PDF. The link works without a browser login. The PDF is PDF/A-3b; with e-invoicing on, an issued invoice that get_invoice_einvoice can export is also a Factur-X (EN 16931) e-invoice.",
       inputSchema: { invoiceId: z.string().uuid() },
@@ -1629,6 +1731,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_invoice_einvoice",
     {
       title: "Get invoice as an e-invoice (XML)",
+      annotations: RISKY,
       description:
         "Return an issued invoice as a UBL 2.1 e-invoice in the Peppol BIS Billing 3.0 format (EN 16931), as XML text with a suggested filename. Needs e-invoicing on in the business settings. If something is missing (structured addresses, VAT numbers, a buyer reference...), returns the list of what to fill in instead.",
       inputSchema: { invoiceId: z.string().uuid() },
@@ -1644,6 +1747,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "get_profit_summary",
     {
       title: "Get profit summary",
+      annotations: READ,
       description:
         "Profit = income - expenses - internal labour cost, reported as per-currency buckets on two bases: 'cash' (paid invoices, paid expenses, cost of time billed on paid invoices) and 'accrual' (issued invoices, all expenses, cost of all billed time). Amounts are in minor units and never converted across currencies. Requires permission to view profit.",
       inputSchema: {
@@ -1675,8 +1779,10 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "list_team_members",
     {
       title: "List team members",
+      annotations: READ,
       description:
-        "List the people on the business and any pending invitations (invitations are visible to owners only).",
+        "List the people on the business and any pending invitations (invitations are visible to owners only)." +
+        TEXT_IS_DATA,
     },
     () => runTool(async () => toolJson(await caller.team.list())),
   );
@@ -1685,6 +1791,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "invite_team_member",
     {
       title: "Invite team member",
+      annotations: RISKY,
       description:
         "Invite someone to the business by email (owner only). Returns a shareable invite link to send them - there is no automatic email, and the link can't be looked up later.",
       inputSchema: {
@@ -1712,6 +1819,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "revoke_invitation",
     {
       title: "Revoke invitation",
+      annotations: RISKY,
       description: "Revoke a pending team invitation (owner only).",
       inputSchema: { invitationId: z.string().uuid() },
     },
@@ -1723,6 +1831,7 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
     "remove_team_member",
     {
       title: "Remove team member",
+      annotations: RISKY,
       description:
         "Remove a member from the business by their user id (owner only). The last owner cannot be removed.",
       inputSchema: { userId: z.string() },

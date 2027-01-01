@@ -8,6 +8,7 @@ import { getActiveMembership } from "@/server/membership";
 import { getEffectiveSession } from "@/server/session";
 import {
   downloadLimits,
+  requestLimits,
   secondsToWait,
   takeUse,
   waitText,
@@ -35,6 +36,8 @@ export async function resolveDownloadAccess(
   if (!session) {
     return new Response("Sign in first", { status: 401 });
   }
+  const tooMany = refusedFor(takeUse(requestLimits("file", session.user.id)));
+  if (tooMany) return tooMany;
   const db = getDb();
   if (await getUserSuspension(db, session.user.id)) {
     return new Response("Your account has been suspended", { status: 403 });

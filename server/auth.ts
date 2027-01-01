@@ -45,6 +45,12 @@ type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
 // and again on authorize, for apps registered before this check existed.
 function guardMcpOAuth(ctx: HookContext) {
   if (ctx.path === "/mcp/register") {
+    if (isOversizedRegistration(ctx.body)) {
+      throw new APIError("BAD_REQUEST", {
+        error: "invalid_client_metadata",
+        error_description: "This registration is larger than Clerq accepts.",
+      });
+    }
     const uris: unknown = ctx.body?.redirect_uris;
     if (Array.isArray(uris) && !uris.every(isAllowedRedirectUri)) {
       throw new APIError("BAD_REQUEST", {
@@ -61,6 +67,18 @@ function guardMcpOAuth(ctx: HookContext) {
     throw new APIError("BAD_REQUEST", { message: "Invalid redirect URI" });
   }
   return { context: { query: { ...ctx.query, prompt: "consent" } } };
+}
+
+// Anyone can register an app, without an account, and what they send is stored.
+// Real ones send a name and a few addresses (#7213).
+function isOversizedRegistration(body: Record<string, unknown> | undefined): boolean {
+  const { client_name: name, redirect_uris: uris } = body ?? {};
+  return (
+    JSON.stringify(body ?? {}).length > 20_000 ||
+    (typeof name === "string" && name.length > 200) ||
+    (Array.isArray(uris) &&
+      (uris.length > 20 || uris.some((uri) => typeof uri === "string" && uri.length > 2_000)))
+  );
 }
 
 // A refresh token works once (#7251). The plugin leaves the used one valid, so a
@@ -235,6 +253,8 @@ function createAuth() {
     account: { encryptOAuthTokens: true },
     hooks: { before: beforeRequest, after: afterRequest },
     advanced: { ipAddress: clientIpOptions() },
+    // On in production only, like the rest of Better Auth's limits per address.
+    rateLimit: { customRules: { "/mcp/register": { window: 60, max: 10 } } },
     // Over HTTP this answers the whole token row, refresh token included, to
     // whoever holds an access token (#7251). withMcpAuth calls it in-process,
     // which this doesn't touch.

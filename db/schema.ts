@@ -1056,7 +1056,8 @@ export const activity = pgTable(
 // SHA-256 of the key is stored: the plaintext is shown once at creation and
 // never again. key_prefix is the first characters of the key, kept so a
 // person can tell their keys apart in the list. revoked_at is the flag - null
-// means live, mirroring invoice.voidedAt.
+// means live, mirroring invoice.voidedAt. expires_at is the end date its maker
+// chose; null means none (#7285).
 export const apiKey = pgTable(
   "api_key",
   {
@@ -1072,6 +1073,7 @@ export const apiKey = pgTable(
     keyPrefix: text("key_prefix").notNull(),
     keyHash: text("key_hash").notNull().unique(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

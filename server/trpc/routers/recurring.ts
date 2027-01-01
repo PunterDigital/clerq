@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 
 import { getDb, schema } from "@/db";
+import { MAX_AMOUNT_LENGTH } from "@/lib/limits";
 import type { Permission } from "@/modules/authz";
 import { majorToMinor } from "@/modules/billing/currency";
 import {
@@ -53,6 +54,7 @@ const lineSchema = z.object({
   amountMajor: z
     .string()
     .trim()
+    .max(MAX_AMOUNT_LENGTH)
     .regex(/^\d+(\.\d+)?$/, "Enter a plain amount like 1500 or 1500.00"),
 });
 

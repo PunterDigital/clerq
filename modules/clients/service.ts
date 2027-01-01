@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { Db } from "@/db";
 import { schema } from "@/db";
+import { MAX_LIST_ROWS } from "@/lib/limits";
 import {
   normalizePostalAddress,
   postalAddressSchema,
@@ -114,7 +115,8 @@ export async function listClients(
     .select()
     .from(schema.client)
     .where(and(...filters))
-    .orderBy(desc(schema.client.createdAt));
+    .orderBy(desc(schema.client.createdAt))
+    .limit(MAX_LIST_ROWS);
 }
 
 export async function getClient(db: Db, businessId: string, clientId: string) {
