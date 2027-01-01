@@ -58,6 +58,7 @@ test.afterAll(async () => {
     }
     await db.query(`delete from api_key where name = $1`, [keyName]);
     await db.query(`delete from platform_admin where user_id = $1`, [demoUserId]);
+    await db.query(`delete from instance_settings`);
     await db.query(`delete from business_member where business_id = $1`, [otherBusinessId]);
     await db.query(`delete from business where id = $1`, [otherBusinessId]);
   });
@@ -122,4 +123,16 @@ test("platform admins see their own list, others don't", async ({ page }) => {
   // Update checks are theirs too, and no longer in a business's settings (#7311).
   await page.goto("/system-admin/settings");
   await expect(page.getByLabel("Check for updates")).toBeVisible();
+
+  // So is what this install reports (#8161): the page shows the report itself.
+  const report = page.getByLabel("Report", { exact: true });
+  await expect(report).toContainText('"version"');
+  await expect(report).not.toContainText("details");
+  await page.getByLabel("Also send technical details").check();
+  await expect(report).toContainText('"databaseVersion"');
+  await page.getByLabel("Count this install").uncheck();
+  await expect(page.getByText("Nothing is sent")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Count this install")).not.toBeChecked();
+  await expect(page.getByLabel("Also send technical details")).toBeDisabled();
 });

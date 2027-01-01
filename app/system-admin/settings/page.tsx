@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { TelemetryForm } from "@/components/telemetry-form";
 import { UpdateChecksForm } from "@/components/update-checks-form";
 import { caller } from "@/server/trpc/server";
 
@@ -20,13 +21,16 @@ export default async function SystemAdminSettingsPage() {
           There is nothing to set here: this instance is updated centrally.
         </p>
       ) : (
-        <UpdateChecksForm
-          platformAdmin
-          initial={{
-            currentVersion: settings.currentVersion,
-            updateChecksEnabled: settings.updateChecksEnabled,
-          }}
-        />
+        <>
+          <UpdateChecksForm
+            platformAdmin
+            initial={{
+              currentVersion: settings.currentVersion,
+              updateChecksEnabled: settings.updateChecksEnabled,
+            }}
+          />
+          <TelemetryForm platformAdmin initial={settings.telemetry} />
+        </>
       )}
     </div>
   );

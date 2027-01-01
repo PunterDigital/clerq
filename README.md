@@ -176,6 +176,30 @@ platform admins and suspended accounts can't be viewed as.
 (`null` for an image built from source). It needs no sign-in, so it works for
 deploy checks and uptime monitors.
 
+### Usage reports
+
+Once a day, a self-hosted Clerq tells app.useclerq.net that it exists, so we know
+how many installs there are and which versions they run. It sends two things:
+
+```json
+{ "installId": "a random number made for this only", "version": "1.12.0" }
+```
+
+- **Switch it off:** set `CLERQ_TELEMETRY=0` in `.env`, or untick "Count this
+  install" in System Administration → Settings. Without a platform admin the
+  switch is in Settings → System. The first report goes out a day after the
+  install, or after the update that brought this, so there is time to do so.
+- **More details are off** until a platform admin switches them on: operating
+  system and architecture, server type (Docker, Kubernetes or other), the major
+  version of Postgres, and a rough number of users such as "6-20". The settings
+  page shows exactly what is sent.
+- **Never sent:** names, email addresses, clients, amounts, or the address of your instance.
+- **On our side** no IP address is stored with a report, and an install that
+  stops reporting is removed after 90 days.
+
+Without internet access nothing happens and Clerq works as usual. A build from
+source has no release version and never reports.
+
 ## Local development
 
 Requires Node 24+, pnpm 10+, and a Postgres instance (or use

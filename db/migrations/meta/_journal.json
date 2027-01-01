@@ -274,6 +274,13 @@
       "when": 1798813443598,
       "tag": "0038_hash_invitation_links",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798814148215,
+      "tag": "0039_usage_reports",
+      "breakpoints": true
     }
   ]
 }
