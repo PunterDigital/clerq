@@ -148,6 +148,18 @@ It's idempotent, so re-running is harmless. Once you're in, grant any other
 admins from System Administration → Users. (Contributors running from a source
 checkout can use `pnpm admin:grant <email>` instead.)
 
+Platform admins need a second step at sign-in: a code from an authenticator app.
+A new admin has two weeks to turn it on, then System Administration closes until
+they do. Everyone else can turn it on under Settings → Account. Someone who signs
+in with Google only is exempt, because their Google account has its own.
+
+If someone loses both their phone and their recovery codes, check that it is
+really them, then turn it off for their account:
+
+```bash
+docker compose exec app node turn-off-second-step.mjs you@example.com
+```
+
 ### View the app as a user (support)
 
 To diagnose a problem someone reports, open their page under System

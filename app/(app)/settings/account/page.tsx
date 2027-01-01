@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { SecondStepCard } from "@/components/second-step-card";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getRequestSession } from "@/server/request-scope";
 import { caller } from "@/server/trpc/server";
@@ -27,11 +28,14 @@ export default async function AccountPage() {
     );
   }
 
-  const { email, hasPassword, sessions } = await caller.account.overview();
+  const { email, hasPassword, hasSecondStep, sessions } = await caller.account.overview();
   return (
     <div className="flex flex-col gap-6">
       {hasPassword ? (
-        <PasswordCard email={email} />
+        <>
+          <PasswordCard email={email} />
+          <SecondStepCard enabled={hasSecondStep} />
+        </>
       ) : (
         <Card>
           <CardHeader>

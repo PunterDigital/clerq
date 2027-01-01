@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
-import { mcp } from "better-auth/plugins";
+import { mcp, twoFactor } from "better-auth/plugins";
 
 import { getDb, schema } from "@/db";
 import { isAllowedRedirectUri } from "@/lib/oauth-redirect";
@@ -88,9 +88,18 @@ async function signInKeyFor(ctx: HookContext, email: string) {
   );
 }
 
+// Everything a signed-in person has to give their password for.
+const ASKS_FOR_PASSWORD = [
+  "/change-password",
+  "/two-factor/enable",
+  "/two-factor/disable",
+  "/two-factor/generate-backup-codes",
+  "/two-factor/get-totp-uri",
+];
+
 // Whose password this request tries, or null when it tries none.
 async function passwordTriedFor(ctx: HookContext): Promise<string | null> {
-  if (ctx.path === "/change-password") {
+  if (ASKS_FOR_PASSWORD.includes(ctx.path ?? "")) {
     return (await getSessionFromCtx(ctx))?.user.email ?? null;
   }
   const email: unknown = ctx.body?.email;
@@ -168,6 +177,17 @@ const mcpOptions = {
   },
 };
 
+// The plugin's hook finishes an app's connection that was waiting for a sign-in.
+// When a second step follows the password, it found no session, yet threw the
+// waiting connection away. So it runs only once there is a session (#7838).
+function mcpAfterSignIn() {
+  const plugin = mcp(mcpOptions);
+  for (const hook of plugin.hooks.after) {
+    hook.matcher = ((ctx: HookContext) => Boolean(ctx.context.newSession)) as () => true;
+  }
+  return plugin;
+}
+
 function createAuth() {
   const googleClientId = process.env.GOOGLE_CLIENT_ID;
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
@@ -211,11 +231,13 @@ function createAuth() {
     // which this doesn't touch.
     disabledPaths: ["/mcp/get-session"],
     plugins: [
+      // Has to come before mcp, see mcpAfterSignIn().
+      twoFactor({ issuer: "Clerq" }),
       // Turns this instance into an OAuth 2.1 authorization server for the
       // MCP integration: discovery, dynamic client registration, the consent
       // screen, and bearer-token issue/validation all come from this plugin.
       // The MCP route (app/api/mcp) is the protected resource it guards.
-      mcp(mcpOptions),
+      mcpAfterSignIn(),
     ],
     // Google SSO is strictly optional (ESC-3): self-hosting must never
     // require a third-party account. It exists only when both env values

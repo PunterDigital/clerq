@@ -25,7 +25,7 @@ export const accountRouter = createTRPCRouter({
   overview: ownAccount.query(async ({ ctx }) => {
     const db = getDb();
     const userId = ctx.session.user.id;
-    const [password, sessions] = await Promise.all([
+    const [password, [user], sessions] = await Promise.all([
       db
         .select({ id: account.id })
         .from(account)
@@ -36,6 +36,10 @@ export const accountRouter = createTRPCRouter({
             isNotNull(account.password),
           ),
         ),
+      db
+        .select({ hasSecondStep: schema.user.twoFactorEnabled })
+        .from(schema.user)
+        .where(eq(schema.user.id, userId)),
       // Never the token: whoever has it is signed in.
       db
         .select({
@@ -52,6 +56,7 @@ export const accountRouter = createTRPCRouter({
     return {
       email: ctx.session.user.email,
       hasPassword: password.length > 0,
+      hasSecondStep: Boolean(user?.hasSecondStep),
       sessions: sessions
         .map(({ userAgent, ...row }) => ({
           ...row,

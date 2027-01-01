@@ -246,6 +246,13 @@
       "when": 1798668362925,
       "tag": "0034_sign_in_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798810531098,
+      "tag": "0035_second_step",
+      "breakpoints": true
     }
   ]
 }

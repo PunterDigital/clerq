@@ -27,7 +27,7 @@ export async function getEffectiveSession(headers: Headers): Promise<AppSession 
 // never confirmed their address counts as signed out. Signing in again sends
 // them the mail. API keys and connected AI apps don't come through here, so
 // what someone set up earlier keeps running.
-export function hasConfirmedEmail(session: Session): boolean {
+function hasConfirmedEmail(session: Session): boolean {
   return session.user.emailVerified || !isEmailVerificationRequired();
 }
 

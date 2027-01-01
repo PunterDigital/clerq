@@ -7,9 +7,9 @@ import { PERMISSION_META, type Permission } from "@/modules/authz";
 import {
   getBusinessSuspension,
   getUserSuspension,
-  isPlatformAdmin,
   type Suspension,
 } from "@/modules/platform/service";
+import { getAdminAccess } from "@/modules/platform/second-step";
 import type { ConnectionAccess } from "@/lib/oauth-scopes";
 import type { ActiveImpersonation } from "@/modules/platform/impersonation";
 import type { Session } from "@/server/auth";
@@ -252,11 +252,17 @@ export const permissionProcedure = (permission: Permission) =>
 // on authedProcedure (session + not-suspended), never on businessProcedure,
 // because a platform admin need not belong to any business at all.
 export const platformAdminProcedure = authedProcedure.use(async ({ ctx, next }) => {
-  const admin = await isPlatformAdmin(getDb(), ctx.session.user.id);
-  if (!admin) {
+  const access = await getAdminAccess(getDb(), ctx.session.user.id);
+  if (!access) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Platform admin access required",
+    });
+  }
+  if (access.status === "closed") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Turn on the second step at sign-in to use System Administration",
     });
   }
   return next({ ctx: { ...ctx, isPlatformAdmin: true as const } });

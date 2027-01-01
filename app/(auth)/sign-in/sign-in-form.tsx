@@ -8,6 +8,7 @@ import { authClient } from "@/lib/auth-client";
 
 import styles from "../auth.module.css";
 import { AuthToggle, GoogleButton } from "../auth-shell";
+import { SecondStepForm } from "./second-step-form";
 
 export function SignInForm({
   googleEnabled,
@@ -24,12 +25,13 @@ export function SignInForm({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [secondStep, setSecondStep] = useState(false);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
     setPending(true);
-    const { error: signInError } = await authClient.signIn.email({
+    const { data, error: signInError } = await authClient.signIn.email({
       email,
       password,
     });
@@ -42,8 +44,29 @@ export function SignInForm({
       );
       return;
     }
+    if ("twoFactorRedirect" in data && data.twoFactorRedirect) {
+      setPending(false);
+      setSecondStep(true);
+      return;
+    }
+    enter();
+  }
+
+  function enter() {
     router.push(destination);
     router.refresh();
+  }
+
+  if (secondStep) {
+    return (
+      <SecondStepForm
+        onDone={enter}
+        onRestart={() => {
+          setPassword("");
+          setSecondStep(false);
+        }}
+      />
+    );
   }
 
   return (
