@@ -14,6 +14,9 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Bundled migrator artifact from `pnpm build:migrator` (third-party code).
     "migrate.mjs",
+    // Reports of a local E2E run.
+    "playwright-report/**",
+    "test-results/**",
   ]),
 ]);
 
