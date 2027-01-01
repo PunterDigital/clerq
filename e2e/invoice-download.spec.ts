@@ -72,10 +72,15 @@ async function download(page: Page, format: string) {
 
 test("downloads the invoices of a period, and says when there are none", async ({ page }) => {
   await page.goto("/settings/data");
-  await page.getByLabel("Issued from").fill("2097-01-01");
-  await page.getByLabel("Issued up to").fill("2097-01-31");
-  await page.getByRole("button", { name: "Download all invoices" }).click();
-  await expect(page.getByText("No invoices were issued in this period")).toBeVisible();
+  // Dates filled in before the page is ready are not in the request.
+  await expect(async () => {
+    await page.getByLabel("Issued from").fill("2097-01-01");
+    await page.getByLabel("Issued up to").fill("2097-01-31");
+    await page.getByRole("button", { name: "Download all invoices" }).click();
+    await expect(page.getByText("No invoices were issued in this period")).toBeVisible({
+      timeout: 3_000,
+    });
+  }).toPass();
 
   await page.getByLabel("Issued up to").fill("2097-12-31");
   const zip = await download(page, "pdf");
