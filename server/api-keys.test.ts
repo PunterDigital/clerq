@@ -164,10 +164,10 @@ describe("verification", () => {
       name: "revoked",
       scope: "read",
     });
-    expect(await revokeApiKey(db, bizA, id)).toBe(true);
+    expect(await revokeApiKey(db, bizA, id)).toEqual({ id, name: "revoked" });
     expect(await verifyApiKey(db, key)).toBeNull();
     // Revoking twice, or from another business, finds nothing.
-    expect(await revokeApiKey(db, bizA, id)).toBe(false);
+    expect(await revokeApiKey(db, bizA, id)).toBeNull();
   });
 
   it("can't be revoked from another business", async () => {
@@ -177,7 +177,7 @@ describe("verification", () => {
       name: "cross-revoke",
       scope: "read",
     });
-    expect(await revokeApiKey(db, bizB, id)).toBe(false);
+    expect(await revokeApiKey(db, bizB, id)).toBeNull();
     expect(await verifyApiKey(db, key)).not.toBeNull();
   });
 });
