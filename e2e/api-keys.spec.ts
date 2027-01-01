@@ -369,6 +369,12 @@ test("MCP: an assistant reads and changes the business settings, and Settings sh
   expect(bad.isError).toBe(true);
   expect(bad.text).toMatch(/plain number/i);
 
+  // Bank details are for people in Clerq (#7278).
+  const bank = await tool("update_einvoicing_settings", { iban: "DE89370400440532013000" });
+  expect(bank.isError).toBe(true);
+  expect(bank.text).toContain("can't change bank details");
+  expect((await tool("get_business_settings")).json.iban).toBe(before.json.iban);
+
   // Put the footer back for the other specs.
   await tool("update_branding", { footerNote: before.json.footerNote });
 });

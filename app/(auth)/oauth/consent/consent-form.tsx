@@ -40,7 +40,8 @@ function AccessSummary({ request }: { request: ConsentRequest }) {
           </p>
           <p>
             It can see, change and delete what you can: clients, projects,
-            time, invoices, expenses, bank details and your team.
+            time, invoices, expenses, settings and your team. It can see your
+            bank details, but it can&apos;t change them or invite an owner.
           </p>
         </>
       ) : (

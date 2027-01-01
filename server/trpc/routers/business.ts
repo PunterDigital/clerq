@@ -22,8 +22,10 @@ import { getUserBusinesses, setActiveBusiness } from "@/server/membership";
 import { cleanLogo, NEW_LOGO_LIMITS } from "@/server/pdf/logo-image";
 import {
   authedProcedure,
+  BANK_DETAILS_IN_CLERQ_ONLY,
   businessProcedure,
   createTRPCRouter,
+  isAppCaller,
   permissionProcedure,
 } from "../init";
 
@@ -266,6 +268,9 @@ export const businessRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      if (isAppCaller(ctx) && (input.iban !== undefined || input.bic !== undefined)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: BANK_DETAILS_IN_CLERQ_ONLY });
+      }
       const db = getDb();
       if (!input.enabled) {
         const [updated] = await db

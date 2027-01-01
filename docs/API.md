@@ -29,6 +29,8 @@ curl -H "Authorization: Bearer clq_..." https://app.useclerq.net/api/v1/health
 
 The same key is also accepted by the MCP endpoint (`/api/mcp`), next to the
 OAuth tokens that AI assistants use. Unlike those, a key needs no renewing.
+Over MCP, neither can change the bank details (IBAN and BIC) or invite an
+owner. People do that in Clerq itself.
 
 ## Health
 

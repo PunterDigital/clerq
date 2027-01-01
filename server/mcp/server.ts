@@ -1,5 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+
+import { BANK_DETAILS_IN_CLERQ_ONLY, OWNER_INVITE_IN_CLERQ_ONLY } from "@/server/trpc/init";
 
 import { INSTRUCTIONS, READ, RISKY, TEXT_IS_DATA, WRITE } from "./annotations";
 import type { ClerqCaller } from "./caller";
@@ -20,6 +23,14 @@ const currencyField = z
 
 // hour|day, optional - the service defaults absent values to "hour".
 const rateUnitField = z.enum(["hour", "day"]).optional();
+
+// The procedure refuses them too. Here it covers both settings tools, and an app
+// that still knows the fields gets the reason and not a "saved" (#7278).
+function refuseBankDetails(args: Record<string, unknown>) {
+  if (args.iban !== undefined || args.bic !== undefined) {
+    throw new TRPCError({ code: "FORBIDDEN", message: BANK_DETAILS_IN_CLERQ_ONLY });
+  }
+}
 
 const contactField = z.object({
   name: z.string().describe("Contact's full name."),
@@ -263,8 +274,9 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
       title: "Update business settings",
       annotations: RISKY,
       description:
-        "Change the business's name, address, currency, hours per day, standard VAT rate or VAT number. Only the fields you pass change; everything left out is kept. While e-invoicing is on, the structured address must stay in the EEA. Returns the updated settings.",
-      inputSchema: {
+        "Change the business's name, address, currency, hours per day, standard VAT rate or VAT number. Only the fields you pass change; everything left out is kept. While e-invoicing is on, the structured address must stay in the EEA. Bank details can only be changed in Clerq itself. Returns the updated settings.",
+      // Loose, so that a field refused below is not dropped in silence.
+      inputSchema: z.looseObject({
         name: z.string().optional().describe("Business name, printed on invoices."),
         address: z
           .string()
@@ -292,10 +304,11 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
           .nullable()
           .optional()
           .describe("The business's own VAT number, e.g. NL123456789B01. null removes it."),
-      },
+      }),
     },
     (args) =>
       runTool(async () => {
+        refuseBankDetails(args);
         const current = await caller.business.settings();
         const pick = <T,>(value: T | undefined, fallback: T): T =>
           value === undefined ? fallback : value;
@@ -318,8 +331,8 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
       title: "Update e-invoicing settings",
       annotations: RISKY,
       description:
-        "Turn e-invoicing on or off and set the details e-invoices need. Only the fields you pass change; null or an empty string clears one. Turning it on needs a structured business address in the EEA (passed here or already saved). While turning it off, the other fields are ignored and the saved ones are kept. Returns the updated settings.",
-      inputSchema: {
+        "Turn e-invoicing on or off and set the details e-invoices need. Only the fields you pass change; null or an empty string clears one. Turning it on needs a structured business address in the EEA (passed here or already saved). While turning it off, the other fields are ignored and the saved ones are kept. The bank details (IBAN and BIC) can only be changed in Clerq itself, under Settings -> E-invoicing. Returns the updated settings.",
+      inputSchema: z.looseObject({
         enabled: z
           .boolean()
           .optional()
@@ -329,8 +342,6 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
           .unwrap()
           .optional()
           .describe("The business's structured address (EEA country required)."),
-        iban: z.string().nullable().optional().describe("Bank account IBAN for payment instructions."),
-        bic: z.string().nullable().optional().describe("BIC / SWIFT code of the bank."),
         contact: z
           .object({
             name: z.string().nullable().optional(),
@@ -355,10 +366,11 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
           .nullable()
           .optional()
           .describe("The register's 4-digit ICD code, e.g. 0106 for the Dutch KVK, 0184 for the Danish CVR."),
-      },
+      }),
     },
     ({ enabled, ...fields }) =>
       runTool(async () => {
+        refuseBankDetails(fields);
         const current = await caller.business.settings();
         await caller.business.updateEinvoicing({
           enabled: enabled ?? current.einvoicingEnabled,
@@ -1793,13 +1805,13 @@ export function createClerqMcpServer(opts: ClerqMcpOptions): McpServer {
       title: "Invite team member",
       annotations: RISKY,
       description:
-        "Invite someone to the business by email (owner only). Returns a shareable invite link to send them - there is no automatic email, and the link can't be looked up later.",
+        "Invite someone to the business as a member, by email (needs permission to invite people). An owner can only be invited in Clerq itself. Returns a shareable invite link to send them - there is no automatic email, and the link can't be looked up later.",
       inputSchema: {
         email: z.string().email().describe("The invitee's email address."),
         role: z
-          .enum(["owner", "member"])
+          .enum(["member"], { error: OWNER_INVITE_IN_CLERQ_ONLY })
           .optional()
-          .describe("Defaults to member. Owners can manage settings and the team."),
+          .describe("Always member. Another role can be given in Clerq, under Settings -> Team."),
       },
     },
     ({ email, role }) =>

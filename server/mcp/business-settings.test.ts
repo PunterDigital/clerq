@@ -25,7 +25,13 @@ async function connect(
   userId: string,
   apiKey?: { id: string; businessId: string; scope: "read" | "write" },
 ) {
-  const caller = createClerqCaller(mcpContextForUser(userId, new Headers(), { apiKey }));
+  const caller = createClerqCaller(
+    mcpContextForUser(
+      userId,
+      new Headers(),
+      apiKey ? { apiKey } : { connection: { access: "write" } },
+    ),
+  );
   const server = createClerqMcpServer({
     caller,
     businessId: bizId,
@@ -167,26 +173,85 @@ describe("business settings MCP tools", () => {
     const client = await connect("olive");
     const on = await call(client, "update_einvoicing_settings", {
       enabled: true,
-      iban: "NL91 ABNA 0417 1643 00",
       contact: { name: "Olive", email: "billing@acme.example" },
     });
     expect(on.isError).toBe(false);
     expect(on.json).toMatchObject({
       einvoicingEnabled: true,
-      iban: "NL91ABNA0417164300",
       einvoiceContact: { name: "Olive", email: "billing@acme.example" },
       postalAddress: { country: "NL" },
     });
 
-    // Only the BIC: e-invoicing stays on, the IBAN stays.
-    const bic = await call(client, "update_einvoicing_settings", { bic: "ABNANL2A" });
-    expect(bic.json).toMatchObject({ einvoicingEnabled: true, iban: "NL91ABNA0417164300", bic: "ABNANL2A" });
+    // Only the Peppol ID: e-invoicing stays on, the contact stays.
+    const peppol = await call(client, "update_einvoicing_settings", { peppolId: "0184:12345678" });
+    expect(peppol.json).toMatchObject({
+      einvoicingEnabled: true,
+      einvoiceContact: { name: "Olive" },
+      peppolId: "0184:12345678",
+    });
 
     // While on, the business address can't leave the EEA.
     const uk = await call(client, "update_business_settings", {
       postalAddress: { street: "1 High St", city: "London", postcode: "E1 6AN", country: "GB" },
     });
     expect(uk.isError).toBe(true);
+  });
+
+  it("bank details are changed by a person in Clerq, never by an app (#7278)", async () => {
+    const web = createClerqCaller(mcpContextForUser("olive", new Headers()));
+    await web.business.updateEinvoicing({ enabled: true, iban: "NL91ABNA0417164300", bic: "ABNANL2A" });
+    const saved = async () =>
+      (await db.select().from(schema.business).where(eq(schema.business.id, bizId)))[0];
+
+    const key = { id: "k1", businessId: bizId, scope: "write" as const };
+    for (const client of [await connect("olive"), await connect("olive", key)]) {
+      for (const tool of ["update_einvoicing_settings", "update_business_settings"]) {
+        for (const bank of [{ iban: "DE89370400440532013000" }, { iban: null }, { bic: "COBADEFFXXX" }]) {
+          const res = await call(client, tool, { ...bank, name: "Other", peppolId: "0184:12345678" });
+          expect(res.isError, tool).toBe(true);
+          expect(res.text).toMatch(/can't change bank details/);
+        }
+      }
+      // Nothing of a refused call is saved, and the details can still be read.
+      expect(await saved()).toMatchObject({
+        name: "Acme Studio",
+        iban: "NL91ABNA0417164300",
+        bic: "ABNANL2A",
+        peppolId: null,
+      });
+      expect((await call(client, "get_business_settings")).json.iban).toBe("NL91ABNA0417164300");
+    }
+
+    // The procedure itself refuses too, also while turning e-invoicing off.
+    for (const principal of [{ apiKey: key }, { connection: { access: "write" as const } }]) {
+      const app = createClerqCaller(mcpContextForUser("olive", new Headers(), principal));
+      await expect(app.business.updateEinvoicing({ enabled: false, bic: null })).rejects.toThrow(
+        /can't change bank details/,
+      );
+    }
+    expect((await saved()).einvoicingEnabled).toBe(true);
+  });
+
+  it("an app invites members, and only a person in Clerq invites an owner (#7278)", async () => {
+    const client = await connect("olive");
+    const refused = await call(client, "invite_team_member", { email: "new@t.dev", role: "owner" });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/can't invite an owner/);
+    const key = { id: "k1", businessId: bizId, scope: "write" as const };
+    for (const principal of [{ apiKey: key }, { connection: { access: "write" as const } }]) {
+      const app = createClerqCaller(mcpContextForUser("olive", new Headers(), principal));
+      await expect(app.team.invite({ email: "new@t.dev", role: "owner" })).rejects.toThrow(
+        /can't invite an owner/,
+      );
+    }
+    expect(await db.select().from(schema.businessInvitation)).toEqual([]);
+
+    const member = await call(client, "invite_team_member", { email: "new@t.dev" });
+    expect(member.isError).toBe(false);
+    expect(member.json.role).toBe("member");
+
+    const web = createClerqCaller(mcpContextForUser("olive", new Headers()));
+    expect((await web.team.invite({ email: "co@t.dev", role: "owner" })).role).toBe("owner");
   });
 
   it("updateBranding checks a new logo and leaves a stored one alone (#7276)", async () => {
