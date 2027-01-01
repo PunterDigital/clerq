@@ -106,6 +106,7 @@ test("a confirmed address, a changed and a forgotten password, a second step", a
   await page.getByRole("button", { name: "Turn on" }).click();
   await expect(page.getByTestId("recovery-codes").getByRole("listitem")).toHaveCount(10);
   const recoveryCode = (await page.getByTestId("recovery-codes").getByRole("listitem").first().textContent())!;
+  await expect(page.getByText("On. After your password")).toBeVisible();
   await page.getByRole("button", { name: "I have saved them" }).click();
   await expect(page.getByRole("button", { name: "Turn off" })).toBeVisible();
 

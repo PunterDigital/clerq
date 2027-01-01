@@ -84,7 +84,7 @@ export function SecondStepCard({ enabled }: { enabled: boolean }) {
       <CardHeader>
         <CardTitle>Second step at sign-in</CardTitle>
         <CardDescription>
-          {enabled
+          {enabled || codes
             ? "On. After your password, Clerq asks for a code from your authenticator app."
             : "Off. Turn it on, and after your password Clerq asks for a code from an authenticator app on your phone. Signing in with Google is not affected: Google has its own second step."}
         </CardDescription>
