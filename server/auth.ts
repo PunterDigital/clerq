@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
@@ -6,8 +7,12 @@ import { mcp } from "better-auth/plugins";
 import { getDb, schema } from "@/db";
 import { isAllowedRedirectUri } from "@/lib/oauth-redirect";
 import { CLERQ_SCOPES } from "@/lib/oauth-scopes";
-import { isEmailVerificationRequired } from "@/lib/mail-config";
-import { sendExistingAccountMail, sendVerificationMail } from "@/server/account-mail";
+import { isEmailVerificationRequired, isMailConfigured } from "@/lib/mail-config";
+import {
+  sendExistingAccountMail,
+  sendPasswordResetMail,
+  sendVerificationMail,
+} from "@/server/account-mail";
 import { retireRefreshToken } from "@/server/mcp/connections";
 import {
   clearSignInTries,
@@ -167,6 +172,18 @@ function createAuth() {
       // the address is confirmed. Sessions from before are ended in
       // server/session.ts.
       requireEmailVerification: verifyEmail,
+      // A forgotten password (#7839): only when Clerq can send the link.
+      sendResetPassword: isMailConfigured()
+        ? async ({ user, token }) => sendPasswordResetMail(user.email, token)
+        : undefined,
+      revokeSessionsOnPasswordReset: true,
+      onPasswordReset: async ({ user }) => {
+        // The link came by mail, so the address is confirmed as well.
+        await getDb()
+          .update(schema.user)
+          .set({ emailVerified: true })
+          .where(eq(schema.user.id, user.id));
+      },
       onExistingUserSignUp: async ({ user }) => sendExistingAccountMail(user.email),
     },
     emailVerification: verifyEmail

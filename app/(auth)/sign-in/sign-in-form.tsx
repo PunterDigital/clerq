@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -10,9 +11,11 @@ import { AuthToggle, GoogleButton } from "../auth-shell";
 
 export function SignInForm({
   googleEnabled,
+  canResetPassword,
   redirectTo,
 }: {
   googleEnabled: boolean;
+  canResetPassword: boolean;
   redirectTo?: string;
 }) {
   const router = useRouter();
@@ -102,6 +105,13 @@ export function SignInForm({
           )}
         </button>
       </form>
+      {canResetPassword ? (
+        <p className={styles.terms}>
+          <Link href="/forgot-password" className={styles.termsLink}>
+            Forgot password?
+          </Link>
+        </p>
+      ) : null}
     </>
   );
 }

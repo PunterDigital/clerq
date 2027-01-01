@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { isMailConfigured } from "@/lib/mail-config";
 import { safeRedirect } from "@/lib/safe-redirect";
 import { isGoogleSsoEnabled } from "@/server/auth";
 
@@ -24,6 +25,7 @@ export default async function SignInPage({
     <AuthShell>
       <SignInForm
         googleEnabled={isGoogleSsoEnabled()}
+        canResetPassword={isMailConfigured()}
         redirectTo={safeRedirect(redirect)}
       />
     </AuthShell>

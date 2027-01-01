@@ -44,6 +44,21 @@ export function sendVerificationMail(to: string, token: string, authUrl: string)
   });
 }
 
+export function sendPasswordResetMail(to: string, token: string): void {
+  deliver("password", {
+    to,
+    subject: "Choose a new password for Clerq",
+    paragraphs: [
+      "Someone asked for a new password for your Clerq account.",
+      "The link works once, for one hour. If it was not you, you can ignore this mail. Your password stays as it is.",
+    ],
+    action: {
+      label: "Choose a new password",
+      url: appUrl(`/reset-password?${new URLSearchParams({ token })}`),
+    },
+  });
+}
+
 // Someone signed up with an address that has an account already. The sign-up
 // page doesn't say so; only the owner of the address is told.
 export function sendExistingAccountMail(to: string): void {
