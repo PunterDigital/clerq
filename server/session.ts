@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 
 import { getDb, schema, type Db } from "@/db";
+import { isEmailVerificationRequired } from "@/lib/mail-config";
 import {
   getActiveImpersonation,
   type ActiveImpersonation,
@@ -19,8 +20,15 @@ export type AppSession = Session & { impersonation?: ActiveImpersonation };
 // pages, the tRPC context, and the download routes.
 export async function getEffectiveSession(headers: Headers): Promise<AppSession | null> {
   const session = (await getAuth().api.getSession({ headers })) as Session | null;
-  if (!session) return null;
-  return applyImpersonation(getDb(), session);
+  return session && hasConfirmedEmail(session) ? applyImpersonation(getDb(), session) : null;
+}
+
+// With email verification on (#7204), someone who was signed in before that and
+// never confirmed their address counts as signed out. Signing in again sends
+// them the mail. API keys and connected AI apps don't come through here, so
+// what someone set up earlier keeps running.
+function hasConfirmedEmail(session: Session): boolean {
+  return session.user.emailVerified || !isEmailVerificationRequired();
 }
 
 // Split from getEffectiveSession so it can be tested without Better Auth.

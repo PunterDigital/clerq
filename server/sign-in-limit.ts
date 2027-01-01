@@ -25,7 +25,7 @@ export const KNOWN_DEVICE_MAX_AGE = 60 * 60 * 24 * 180;
 const { signInLimit } = schema;
 
 // A hash, so the table never holds the addresses people type in.
-function accountKey(email: string): string {
+export function accountKey(email: string): string {
   return createHash("sha256").update(email.toLowerCase()).digest("hex");
 }
 
@@ -42,10 +42,25 @@ export function signInKey(email: string, knownDevice: unknown): string {
     : `account:${account}`;
 }
 
+export type TryLimit = { burst: number; intervalSeconds: number };
+
+const SIGN_IN_LIMIT: TryLimit = {
+  burst: SIGN_IN_BURST,
+  intervalSeconds: SIGN_IN_INTERVAL_SECONDS,
+};
+
+// Counts one try at a password.
+export const takeSignInTry = (db: Db, key: string) => takeTry(db, key, SIGN_IN_LIMIT);
+
 // Counts one try. Returns 0 when it may go ahead, or else the seconds to wait.
-export async function takeSignInTry(db: Db, key: string): Promise<number> {
-  const interval = sql`make_interval(secs => ${SIGN_IN_INTERVAL_SECONDS})`;
-  const window = sql`make_interval(secs => ${SIGN_IN_INTERVAL_SECONDS * SIGN_IN_BURST})`;
+// The same table counts other things that go by account, each with its own key.
+export async function takeTry(
+  db: Db,
+  key: string,
+  { burst, intervalSeconds }: TryLimit,
+): Promise<number> {
+  const interval = sql`make_interval(secs => ${intervalSeconds})`;
+  const window = sql`make_interval(secs => ${intervalSeconds * burst})`;
   // used_until moves one interval ahead with each try, and may be at most a
   // whole burst ahead of now.
   const next = sql`greatest(${signInLimit.usedUntil}, now()) + ${interval}`;

@@ -1,3 +1,5 @@
+import { mailWarning } from "@/lib/mail-config";
+
 // Checks run once when the server boots (instrumentation.ts), #5584.
 
 // Values of BETTER_AUTH_SECRET that this repository has published. A secret
@@ -86,6 +88,7 @@ export function enforceStartupChecks(): void {
     console.error(`Clerq refused to start: ${problem}`);
     process.exit(1);
   }
-  const warning = shortSecretWarning(env);
-  if (warning) console.warn(`Clerq: ${warning}`);
+  for (const warning of [shortSecretWarning(env), mailWarning(process.env)]) {
+    if (warning) console.warn(`Clerq: ${warning}`);
+  }
 }

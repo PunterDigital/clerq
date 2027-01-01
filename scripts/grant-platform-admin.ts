@@ -11,6 +11,10 @@
      already-running container:
          docker compose exec app node grant-admin.mjs <email>
 
+   It shows the account and asks before it grants anything: an address proves
+   nothing about who signed up with it, unless it was verified (#7204). Add
+   --yes to skip the question, e.g. where there is no terminal to ask on.
+
    - From a source checkout (contributors): run it through tsx:
          pnpm admin:grant <email>
 
@@ -22,13 +26,27 @@
 
    Idempotent: granting an already-admin email is a no-op, not an error. */
 
+import { createInterface } from "node:readline/promises";
+
 import { Pool } from "pg";
 
+async function confirmed(question: string): Promise<boolean> {
+  if (process.argv.includes("--yes")) return true;
+  if (!process.stdin.isTTY) {
+    console.error("No terminal to ask on. Check the account above, then run this again with --yes.");
+    return false;
+  }
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await prompt.question(question);
+  prompt.close();
+  return /^y(es)?$/i.test(answer.trim());
+}
+
 async function main() {
-  const email = process.argv[2]?.trim().toLowerCase();
+  const email = process.argv.slice(2).find((arg) => !arg.startsWith("--"))?.trim().toLowerCase();
   if (!email) {
     console.error(
-      "Usage: node grant-admin.mjs <email>   (or, from source: pnpm admin:grant <email>)",
+      "Usage: node grant-admin.mjs <email> [--yes]   (or, from source: pnpm admin:grant <email>)",
     );
     process.exit(1);
   }
@@ -40,8 +58,16 @@ async function main() {
 
   const pool = new Pool({ connectionString: url });
   try {
-    const { rows } = await pool.query<{ id: string; name: string }>(
-      'select id, name from "user" where email = $1',
+    const { rows } = await pool.query<{
+      id: string;
+      name: string;
+      created_at: Date;
+      email_verified: boolean;
+      is_admin: boolean;
+    }>(
+      `select id, name, created_at, email_verified,
+              exists(select 1 from platform_admin where user_id = "user".id) as is_admin
+         from "user" where email = $1`,
       [email],
     );
     const user = rows[0];
@@ -49,6 +75,23 @@ async function main() {
       console.error(`No user with email ${email} - they need to sign up first.`);
       await pool.end();
       process.exit(1);
+    }
+
+    if (!user.is_admin) {
+      console.log(
+        [
+          `Name:           ${user.name}`,
+          `Email:          ${email}`,
+          `Email verified: ${user.email_verified ? "yes" : "no"}`,
+          `Signed up:      ${user.created_at.toISOString()}`,
+          `User id:        ${user.id}`,
+        ].join("\n"),
+      );
+      if (!(await confirmed("Make this account a platform admin? [y/N] "))) {
+        console.error("Nothing granted.");
+        process.exitCode = 1;
+        return;
+      }
     }
 
     // ON CONFLICT DO NOTHING makes re-granting a no-op; the RETURNING row
@@ -73,7 +116,7 @@ async function main() {
 }
 
 main()
-  .then(() => process.exit(0))
+  .then(() => process.exit())
   .catch((error) => {
     console.error("Grant failed:", error);
     process.exit(1);

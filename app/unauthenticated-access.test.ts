@@ -297,12 +297,17 @@ function filesEndingWith(suffix: string): string[] {
 // Pages whose auth story is verified by the redirect tests above.
 const GATED_PAGE_PREFIXES = ["(app)/", "system-admin/"];
 const SELF_GATED_PAGES = ["onboarding/page.tsx"];
-// Pages that are public by design - login/registration, the OAuth consent
+// Pages that are public by design - login/registration, confirming an email
+// address and choosing a new password (the token in the mailed link is the
+// proof), the OAuth consent
 // screen (the OAuth flow itself gates it), and the invite screen, which shows
 // only a business name and branches to sign-in for anonymous visitors.
 const PUBLIC_PAGES = [
   "(auth)/sign-in/page.tsx",
   "(auth)/sign-up/page.tsx",
+  "(auth)/verify-email/page.tsx",
+  "(auth)/forgot-password/page.tsx",
+  "(auth)/reset-password/page.tsx",
   "(auth)/oauth/consent/page.tsx",
   "invite/[token]/page.tsx",
 ];

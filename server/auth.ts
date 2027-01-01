@@ -1,11 +1,18 @@
+import { eq } from "drizzle-orm";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
-import { mcp } from "better-auth/plugins";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { mcp, twoFactor } from "better-auth/plugins";
 
 import { getDb, schema } from "@/db";
 import { isAllowedRedirectUri } from "@/lib/oauth-redirect";
 import { CLERQ_SCOPES } from "@/lib/oauth-scopes";
+import { isEmailVerificationRequired, isMailConfigured } from "@/lib/mail-config";
+import {
+  sendExistingAccountMail,
+  sendPasswordResetMail,
+  sendVerificationMail,
+} from "@/server/account-mail";
 import { retireRefreshToken } from "@/server/mcp/connections";
 import {
   clearSignInTries,
@@ -81,12 +88,31 @@ async function signInKeyFor(ctx: HookContext, email: string) {
   );
 }
 
-// A limit on password tries for each account, next to Better Auth's own limit
-// for each IP address (#7263, server/sign-in-limit.ts).
-async function limitSignIn(ctx: HookContext) {
+// Everything a signed-in person has to give their password for.
+const ASKS_FOR_PASSWORD = [
+  "/change-password",
+  "/two-factor/enable",
+  "/two-factor/disable",
+  "/two-factor/generate-backup-codes",
+  "/two-factor/get-totp-uri",
+];
+
+// Whose password this request tries, or null when it tries none.
+async function passwordTriedFor(ctx: HookContext): Promise<string | null> {
+  if (ASKS_FOR_PASSWORD.includes(ctx.path ?? "")) {
+    return (await getSessionFromCtx(ctx))?.user.email ?? null;
+  }
   const email: unknown = ctx.body?.email;
   // Not text: Better Auth refuses it, and no password is checked.
-  if (ctx.path !== "/sign-in/email" || typeof email !== "string") return;
+  return ctx.path === "/sign-in/email" && typeof email === "string" ? email : null;
+}
+
+// A limit on password tries for each account, next to Better Auth's own limit
+// for each IP address (#7263, server/sign-in-limit.ts). The current password on
+// Settings -> Account counts too (#7209).
+async function limitPasswordTries(ctx: HookContext) {
+  const email = await passwordTriedFor(ctx);
+  if (email === null) return;
   const wait = await takeSignInTry(getDb(), await signInKeyFor(ctx, email));
   if (wait === 0) return;
   throw new APIError(
@@ -100,9 +126,9 @@ async function limitSignIn(ctx: HookContext) {
 }
 
 async function rememberSignIn(ctx: HookContext) {
-  const email: unknown = ctx.body?.email;
-  if (ctx.path !== "/sign-in/email" || typeof email !== "string") return;
-  if (!ctx.context.newSession) return; // wrong password
+  if (ctx.path !== "/sign-in/email" && ctx.path !== "/change-password") return;
+  const email = ctx.context.newSession?.user.email;
+  if (!email) return; // wrong password
   const key = await signInKeyFor(ctx, email);
   await clearSignInTries(getDb(), key);
   if (key.startsWith("device:")) return;
@@ -118,7 +144,7 @@ async function rememberSignIn(ctx: HookContext) {
 // Better Auth takes one hook for each moment. The parts are plain functions: a
 // middleware that calls another middleware loses its answer and its cookies.
 const beforeRequest = createAuthMiddleware(async (ctx) => {
-  await limitSignIn(ctx);
+  await limitPasswordTries(ctx);
   return guardMcpOAuth(ctx);
 });
 
@@ -151,15 +177,53 @@ const mcpOptions = {
   },
 };
 
+// The plugin's hook finishes an app's connection that was waiting for a sign-in.
+// When a second step follows the password, it found no session, yet threw the
+// waiting connection away. So it runs only once there is a session (#7838).
+function mcpAfterSignIn() {
+  const plugin = mcp(mcpOptions);
+  for (const hook of plugin.hooks.after) {
+    hook.matcher = ((ctx: HookContext) => Boolean(ctx.context.newSession)) as () => true;
+  }
+  return plugin;
+}
+
 function createAuth() {
   const googleClientId = process.env.GOOGLE_CLIENT_ID;
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const verifyEmail = isEmailVerificationRequired();
 
   return betterAuth({
     database: drizzleAdapter(getDb(), { provider: "pg", schema }),
     emailAndPassword: {
       enabled: true,
+      // Off unless the operator switched it on (#7204). Sign-up then answers the
+      // same for an address that has an account, and nobody is signed in before
+      // the address is confirmed. Sessions from before are ended in
+      // server/session.ts.
+      requireEmailVerification: verifyEmail,
+      // A forgotten password (#7839): only when Clerq can send the link.
+      sendResetPassword: isMailConfigured()
+        ? async ({ user, token }) => sendPasswordResetMail(user.email, token)
+        : undefined,
+      revokeSessionsOnPasswordReset: true,
+      onPasswordReset: async ({ user }) => {
+        // The link came by mail, so the address is confirmed as well.
+        await getDb()
+          .update(schema.user)
+          .set({ emailVerified: true })
+          .where(eq(schema.user.id, user.id));
+      },
+      onExistingUserSignUp: async ({ user }) => sendExistingAccountMail(user.email),
     },
+    emailVerification: verifyEmail
+      ? {
+          // For accounts that exist already: signing in sends the mail.
+          sendOnSignIn: true,
+          sendVerificationEmail: async ({ user, token, url }) =>
+            sendVerificationMail(user.email, token, url),
+        }
+      : undefined,
     hooks: { before: beforeRequest, after: afterRequest },
     advanced: { ipAddress: clientIpOptions() },
     // Over HTTP this answers the whole token row, refresh token included, to
@@ -167,11 +231,13 @@ function createAuth() {
     // which this doesn't touch.
     disabledPaths: ["/mcp/get-session"],
     plugins: [
+      // Has to come before mcp, see mcpAfterSignIn().
+      twoFactor({ issuer: "Clerq" }),
       // Turns this instance into an OAuth 2.1 authorization server for the
       // MCP integration: discovery, dynamic client registration, the consent
       // screen, and bearer-token issue/validation all come from this plugin.
       // The MCP route (app/api/mcp) is the protected resource it guards.
-      mcp(mcpOptions),
+      mcpAfterSignIn(),
     ],
     // Google SSO is strictly optional (ESC-3): self-hosting must never
     // require a third-party account. It exists only when both env values

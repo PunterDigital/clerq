@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { isMailConfigured } from "@/lib/mail-config";
+import { safeRedirect } from "@/lib/safe-redirect";
 import { isGoogleSsoEnabled } from "@/server/auth";
 
 import { AuthShell } from "../auth-shell";
@@ -13,13 +15,6 @@ export const metadata: Metadata = {
 // the self-hosted instance, not whatever was set at image build time.
 export const dynamic = "force-dynamic";
 
-// Only ever redirect back into the invite flow - a whitelist that closes the
-// open-redirect door while still letting an invited user land where they came
-// from after authenticating.
-function safeRedirect(value: string | undefined): string | undefined {
-  return value && value.startsWith("/invite/") ? value : undefined;
-}
-
 export default async function SignInPage({
   searchParams,
 }: {
@@ -30,6 +25,7 @@ export default async function SignInPage({
     <AuthShell>
       <SignInForm
         googleEnabled={isGoogleSsoEnabled()}
+        canResetPassword={isMailConfigured()}
         redirectTo={safeRedirect(redirect)}
       />
     </AuthShell>

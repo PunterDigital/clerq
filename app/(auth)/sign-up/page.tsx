@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { safeRedirect } from "@/lib/safe-redirect";
 import { isGoogleSsoEnabled } from "@/server/auth";
 
 import { AuthShell } from "../auth-shell";
@@ -12,10 +13,6 @@ export const metadata: Metadata = {
 // Rendered per request so the Google button reflects the runtime env of
 // the self-hosted instance, not whatever was set at image build time.
 export const dynamic = "force-dynamic";
-
-function safeRedirect(value: string | undefined): string | undefined {
-  return value && value.startsWith("/invite/") ? value : undefined;
-}
 
 export default async function SignUpPage({
   searchParams,

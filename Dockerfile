@@ -31,6 +31,8 @@ RUN pnpm build:migrator
 # can't run there; this ships a dependency-light grant-admin.mjs operators run
 # with `docker compose exec app node grant-admin.mjs <email>`.
 RUN pnpm build:grant-admin
+# And for turning off a lost second step (#7838), run the same way.
+RUN pnpm build:second-step-off
 
 # Starts from the plain Node image, not from base: the app never runs a package
 # manager, so corepack stays in the build stages.
@@ -63,6 +65,7 @@ COPY --from=builder --chown=nextjs:nodejs /app/db/migrations ./db/migrations
 # Platform-admin bootstrap, run on demand (not on boot):
 #   docker compose exec app node grant-admin.mjs <email>
 COPY --from=builder --chown=nextjs:nodejs /app/grant-admin.mjs ./grant-admin.mjs
+COPY --from=builder --chown=nextjs:nodejs /app/turn-off-second-step.mjs ./turn-off-second-step.mjs
 COPY --chown=nextjs:nodejs docker-entrypoint.sh ./docker-entrypoint.sh
 RUN chmod +x ./docker-entrypoint.sh
 USER nextjs
