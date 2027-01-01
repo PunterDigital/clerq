@@ -125,7 +125,7 @@ test("a manager's invite picker only offers roles within their own permissions",
   await page.getByLabel("Email").fill(inviteEmail);
   await picker.selectOption({ label: "Clients only" });
   await page.getByRole("button", { name: "Create invite" }).click();
-  await expect(page.getByText(inviteEmail)).toBeVisible();
+  await expect(page.getByText(inviteEmail, { exact: true })).toBeVisible();
   await expect(page.getByText(/Clients only . expires/)).toBeVisible();
 
   // The link shows once (#7233). A new one replaces it.
