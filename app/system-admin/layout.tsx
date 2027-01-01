@@ -3,7 +3,9 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { getDb } from "@/db";
-import { isPlatformAdmin } from "@/modules/platform/service";
+import { SecondStepCard } from "@/components/second-step-card";
+import { formatDate } from "@/lib/format";
+import { getAdminAccess } from "@/modules/platform/second-step";
 import { getEffectiveSession } from "@/server/session";
 
 import { SystemAdminNav } from "./nav";
@@ -21,8 +23,8 @@ export default async function SystemAdminLayout({
   if (!session) {
     redirect("/sign-in");
   }
-  const admin = await isPlatformAdmin(getDb(), session.user.id);
-  if (!admin) {
+  const access = await getAdminAccess(getDb(), session.user.id);
+  if (!access) {
     redirect("/");
   }
 
@@ -40,7 +42,26 @@ export default async function SystemAdminLayout({
         </Link>
       </header>
       <main className="mx-auto w-full max-w-[var(--content-max)] flex-1 px-6 py-8">
-        {children}
+        {access.status === "due" ? (
+          <p role="status" className="mb-6 rounded-md border px-4 py-3 text-sm">
+            Platform admins need a second step at sign-in. These pages close for you on{" "}
+            {formatDate(access.dueAt)} until you have one.{" "}
+            <Link href="/system-admin/second-step" className="font-medium underline">
+              Set it up
+            </Link>
+          </p>
+        ) : null}
+        {access.status === "closed" ? (
+          <div className="flex flex-col gap-4">
+            <p role="status" className="text-sm">
+              Platform admins need a second step at sign-in. Turn it on to open System
+              Administration again.
+            </p>
+            <SecondStepCard enabled={false} />
+          </div>
+        ) : (
+          children
+        )}
       </main>
     </div>
   );

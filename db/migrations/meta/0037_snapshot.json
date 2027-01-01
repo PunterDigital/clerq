@@ -1,5 +1,5 @@
 {
-  "id": "59d0c073-8959-4839-a713-40ae8c1a51e1",
+  "id": "875fcae1-3ffb-428e-b83a-bd6284597162",
   "prevId": "75b70f61-aaab-4f70-a7e8-1236040c72a3",
   "version": "7",
   "dialect": "postgresql",
@@ -2373,32 +2373,6 @@
           "notNull": true,
           "default": true
         },
-        "telemetry_enabled": {
-          "name": "telemetry_enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "telemetry_details": {
-          "name": "telemetry_details",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "install_id": {
-          "name": "install_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "telemetry_next_at": {
-          "name": "telemetry_next_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -3350,6 +3324,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "second_step_due_at": {
+          "name": "second_step_due_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now() + interval '14 days'"
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -3863,106 +3844,6 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.telemetry_install": {
-      "name": "telemetry_install",
-      "schema": "",
-      "columns": {
-        "install_id": {
-          "name": "install_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "version": {
-          "name": "version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "os": {
-          "name": "os",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "architecture": {
-          "name": "architecture",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "server_type": {
-          "name": "server_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "database_version": {
-          "name": "database_version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "users": {
-          "name": "users",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "first_seen_on": {
-          "name": "first_seen_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "current_date"
-        },
-        "last_seen_on": {
-          "name": "last_seen_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "current_date"
-        }
-      },
-      "indexes": {
-        "telemetry_install_last_seen_on_idx": {
-          "name": "telemetry_install_last_seen_on_idx",
-          "columns": [
-            {
-              "expression": "last_seen_on",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "telemetry_install_first_seen_on_idx": {
-          "name": "telemetry_install_first_seen_on_idx",
-          "columns": [
-            {
-              "expression": "first_seen_on",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -4548,6 +4429,93 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.two_factor": {
+      "name": "two_factor",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "secret": {
+          "name": "secret",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "backup_codes": {
+          "name": "backup_codes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified": {
+          "name": "verified",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false,
+          "default": true
+        },
+        "failed_verification_count": {
+          "name": "failed_verification_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "default": 0
+        },
+        "locked_until": {
+          "name": "locked_until",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "two_factor_userId_idx": {
+          "name": "two_factor_userId_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "two_factor_user_id_user_id_fk": {
+          "name": "two_factor_user_id_user_id_fk",
+          "tableFrom": "two_factor",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.user": {
       "name": "user",
       "schema": "",
@@ -4582,6 +4550,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "two_factor_enabled": {
+          "name": "two_factor_enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false,
+          "default": false
         },
         "created_at": {
           "name": "created_at",

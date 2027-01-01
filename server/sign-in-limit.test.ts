@@ -137,6 +137,28 @@ describe("password tries per account", () => {
     expect((await signIn(OTHER, PASSWORD, changed)).status).toBe(429);
   });
 
+  it("counts tries at the current password too (#7209)", async () => {
+    const res = await signIn(OTHER, PASSWORD);
+    const cookie = res.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+    const change = (currentPassword: string) =>
+      post(
+        "/change-password",
+        { currentPassword, newPassword: PASSWORD, revokeOtherSessions: true },
+        cookie,
+      );
+    const statuses = await Promise.all(
+      Array.from({ length: SIGN_IN_BURST + 3 }, async () => (await change("wrong password")).status),
+    );
+    expect(statuses.filter((s) => s === 400)).toHaveLength(SIGN_IN_BURST);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(3);
+    expect((await change(PASSWORD)).status).toBe(429);
+
+    await db.delete(schema.signInLimit);
+    await change("wrong password");
+    expect((await change(PASSWORD)).status).toBe(200);
+    expect(await db.select().from(schema.signInLimit)).toHaveLength(0);
+  });
+
   it("stores no address, and removes rows that have run out", async () => {
     await signIn(OWNER, "wrong password");
     const [row] = await db.select().from(schema.signInLimit);

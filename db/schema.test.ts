@@ -10,7 +10,7 @@ import * as schema from "./schema";
 //
 // Exemptions are instance-level infrastructure, not business data:
 // - business is the tenancy root itself
-// - user/session/account/verification are Better Auth's tables; users
+// - user/session/account/verification/two_factor are Better Auth's tables; users
 //   reach business data only through business_member, which is scoped
 // - oauth_* are the Better Auth MCP plugin's OAuth tables; an access token
 //   carries a user_id, and that user reaches business data only through the
@@ -34,6 +34,7 @@ const exemptTables = [
   "session",
   "account",
   "verification",
+  "two_factor",
   "oauth_application",
   "oauth_access_token",
   "oauth_consent",

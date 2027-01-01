@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -7,12 +8,15 @@ import { authClient } from "@/lib/auth-client";
 
 import styles from "../auth.module.css";
 import { AuthToggle, GoogleButton } from "../auth-shell";
+import { SecondStepForm } from "./second-step-form";
 
 export function SignInForm({
   googleEnabled,
+  canResetPassword,
   redirectTo,
 }: {
   googleEnabled: boolean;
+  canResetPassword: boolean;
   redirectTo?: string;
 }) {
   const router = useRouter();
@@ -21,22 +25,48 @@ export function SignInForm({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [secondStep, setSecondStep] = useState(false);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
     setPending(true);
-    const { error: signInError } = await authClient.signIn.email({
+    const { data, error: signInError } = await authClient.signIn.email({
       email,
       password,
     });
     if (signInError) {
       setPending(false);
-      setError(signInError.message ?? "Could not sign you in");
+      setError(
+        signInError.code === "EMAIL_NOT_VERIFIED"
+          ? "Please confirm your email address first. We have sent you a mail with a link. Sign in again after you have used it."
+          : (signInError.message ?? "Could not sign you in"),
+      );
       return;
     }
+    if ("twoFactorRedirect" in data && data.twoFactorRedirect) {
+      setPending(false);
+      setSecondStep(true);
+      return;
+    }
+    enter();
+  }
+
+  function enter() {
     router.push(destination);
     router.refresh();
+  }
+
+  if (secondStep) {
+    return (
+      <SecondStepForm
+        onDone={enter}
+        onRestart={() => {
+          setPassword("");
+          setSecondStep(false);
+        }}
+      />
+    );
   }
 
   return (
@@ -98,6 +128,13 @@ export function SignInForm({
           )}
         </button>
       </form>
+      {canResetPassword ? (
+        <p className={styles.terms}>
+          <Link href="/forgot-password" className={styles.termsLink}>
+            Forgot password?
+          </Link>
+        </p>
+      ) : null}
     </>
   );
 }

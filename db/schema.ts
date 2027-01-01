@@ -942,6 +942,11 @@ export const platformAdmin = pgTable("platform_admin", {
     .primaryKey()
     .references(() => user.id, { onDelete: "cascade" }),
   grantedByUserId: text("granted_by_user_id").references(() => user.id),
+  // Until when the admin pages are open without a second step at sign-in
+  // (#7838): two weeks after becoming an admin.
+  secondStepDueAt: timestamp("second_step_due_at", { withTimezone: true })
+    .notNull()
+    .default(sql`now() + interval '14 days'`),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),

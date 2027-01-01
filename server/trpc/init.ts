@@ -7,9 +7,9 @@ import { PERMISSION_META, type Permission } from "@/modules/authz";
 import {
   getBusinessSuspension,
   getUserSuspension,
-  isPlatformAdmin,
   type Suspension,
 } from "@/modules/platform/service";
+import { getAdminAccess } from "@/modules/platform/second-step";
 import type { ConnectionAccess } from "@/lib/oauth-scopes";
 import type { ActiveImpersonation } from "@/modules/platform/impersonation";
 import type { Session } from "@/server/auth";
@@ -189,6 +189,19 @@ export const authedProcedure = sessionProcedure.use(({ ctx, next }) => {
   return next({ ctx });
 });
 
+// What belongs to the person rather than to a business, such as their sessions
+// and connected apps. Browser sessions only: neither an API key nor a connected
+// AI app may look at it or change it.
+export const browserProcedure = authedProcedure.use(({ ctx, next }) => {
+  if (ctx.connection) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "A connected app can't manage your account",
+    });
+  }
+  return next({ ctx });
+});
+
 // The tenancy boundary: every business-scoped procedure derives business_id
 // from the caller's active membership, never from client input. The active
 // business is the one the user has switched to (their userActiveBusiness
@@ -258,11 +271,17 @@ export const permissionProcedure = (permission: Permission) =>
 // on authedProcedure (session + not-suspended), never on businessProcedure,
 // because a platform admin need not belong to any business at all.
 export const platformAdminProcedure = authedProcedure.use(async ({ ctx, next }) => {
-  const admin = await isPlatformAdmin(getDb(), ctx.session.user.id);
-  if (!admin) {
+  const access = await getAdminAccess(getDb(), ctx.session.user.id);
+  if (!access) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Platform admin access required",
+    });
+  }
+  if (access.status === "closed") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Turn on the second step at sign-in to use System Administration",
     });
   }
   return next({ ctx: { ...ctx, isPlatformAdmin: true as const } });
