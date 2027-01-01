@@ -1,7 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
-import { publicErrorMessage } from "@/server/trpc/errors";
+import { logError } from "@/lib/log-error";
+import { isUnexpectedError, publicErrorMessage } from "@/server/trpc/errors";
 
 // How the tool layer speaks back to the model. Successful tool calls return
 // the procedure's data as pretty JSON; failures come back as a readable
@@ -36,18 +37,18 @@ const CODE_PREFIX: Record<string, string> = {
   CONFLICT: "Conflict",
 };
 
-// A database error's text (SQL, params) is never handed to the model (#5584).
+// An unexpected error's text is never handed to the model (#5584, #7261).
 export function describeError(error: unknown): string {
   const message = publicErrorMessage(error);
-  if (message !== (error as { message?: unknown } | null)?.message) {
-    console.error(error);
+  if (isUnexpectedError(error)) {
+    logError("MCP tool", error);
+    return message;
   }
   if (error instanceof TRPCError) {
     const label = CODE_PREFIX[error.code] ?? error.code;
     return `${label}: ${message}`;
   }
-  if (error instanceof Error) return message;
-  return "Unexpected error";
+  return message;
 }
 
 // Wraps a tool body so any thrown error (tRPC or otherwise) becomes an

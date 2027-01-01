@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { schema, type Db } from "@/db";
 import { createClient } from "@/modules/clients/service";
@@ -16,6 +16,7 @@ import {
   MAX_ACTIVE_SCHEDULES,
   MAX_INVOICES_PER_BUSINESS_PER_RUN,
   runDueSchedules,
+  SCHEDULE_RUN_FAILED,
   ScheduleLimitError,
   setScheduleStatus,
   startsTooLongAgo,
@@ -237,6 +238,33 @@ describe("runDueSchedules", () => {
     expect(invoices[0].status).toBe("draft");
     const after = await getSchedule(db, businessA.id, s!.id);
     expect(after?.lastError).toBeTruthy();
+  });
+
+  it("keeps an unexpected error in the log, and a plain sentence on the schedule (#7261)", async () => {
+    const s = await createSchedule(
+      db,
+      businessA.id,
+      scheduleInput(clientA.id, { startDate: utc("2026-01-15"), occurrenceLimit: 1 }),
+    );
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await pglite.exec(
+      `alter table invoice add constraint refuse check (schedule_id <> '${s!.id}')`,
+    );
+    try {
+      const summary = await runDueSchedules(db, utc("2026-01-20"));
+      expect(summary.errors).toBe(1);
+      const failed = await getSchedule(db, businessA.id, s!.id);
+      expect(failed?.lastError).toBe(SCHEDULE_RUN_FAILED);
+      expect(log.mock.calls[0][0]).toContain(`Recurring invoice ${s!.id} failed`);
+      expect(log.mock.calls[0][0]).toContain("constraint=refuse");
+    } finally {
+      await pglite.exec("alter table invoice drop constraint refuse");
+      log.mockRestore();
+    }
+    // The next sweep makes the invoice after all and clears the sentence.
+    await runDueSchedules(db, utc("2026-01-20"));
+    expect(await invoicesFor(s!.id, businessA.id)).toHaveLength(1);
+    expect((await getSchedule(db, businessA.id, s!.id))?.lastError).toBeNull();
   });
 });
 
