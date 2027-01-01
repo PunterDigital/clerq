@@ -1,9 +1,11 @@
 // The history of who changed roles, bank details and API keys, and who exported
 // data (#7250). Every row is written in the transaction of the change it
 // describes, so there is no change without a row and no row without a change.
+// Only what Better Auth changes itself is written right after it
+// (server/auth-events.ts).
 // Nothing here edits a row; they go once they are two years old.
 
-import { aliasedTable, count, desc, eq, isNull, lt } from "drizzle-orm";
+import { aliasedTable, and, count, desc, eq, isNull, like, lt, type SQL } from "drizzle-orm";
 
 import { schema, type Db } from "@/db";
 
@@ -31,9 +33,19 @@ export const ACTIONS = [
   "platform.user_reactivated",
   "platform.business_suspended",
   "platform.business_reactivated",
+  // Someone's own sign-in, shown to that person only (#8761). target_user_id
+  // says whose it is.
+  "account.password_changed",
+  "account.password_reset",
+  "account.second_step_on",
+  "account.second_step_off",
+  "account.session_ended",
+  "account.other_sessions_ended",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 export type PlatformAction = Extract<Action, `platform.${string}`>;
+export type AccountAction = Extract<Action, `account.${string}`>;
+export type BusinessAction = Exclude<Action, PlatformAction | AccountAction>;
 
 export type NewEvent = {
   targetUserId?: string;
@@ -48,8 +60,8 @@ export async function recordEvent(
   db: Db,
   actor: Actor,
   where:
-    | { businessId: string; action: Exclude<Action, PlatformAction> }
-    | { businessId: null; action: PlatformAction },
+    | { businessId: string; action: BusinessAction }
+    | { businessId: null; action: PlatformAction | AccountAction },
   event: NewEvent = {},
 ): Promise<void> {
   await db.insert(schema.securityEvent).values({
@@ -76,21 +88,49 @@ export async function removeOldEvents(db: Db, now: Date = new Date()): Promise<v
 export type HistoryItem = {
   id: string;
   at: Date;
-  who: string;
+  // Null in someone's own history: it is always about them.
+  who: string | null;
   what: string;
   ipAddress: string | null;
 };
 
+type PageOf = { page: number; pageSize: number };
+type HistoryPage = { items: HistoryItem[]; total: number };
+
+const event = schema.securityEvent;
+
 // Newest first. businessId null gives the platform admins' own history.
-export async function listEvents(
+export function listEvents(
   db: Db,
   businessId: string | null,
-  query: { page: number; pageSize: number },
-): Promise<{ items: HistoryItem[]; total: number }> {
-  const event = schema.securityEvent;
+  query: PageOf,
+): Promise<HistoryPage> {
+  return list(
+    db,
+    businessId === null
+      ? and(isNull(event.businessId), like(event.action, "platform.%"))
+      : eq(event.businessId, businessId),
+    query,
+  );
+}
+
+// The changes to one person's own sign-in.
+export async function listAccountEvents(
+  db: Db,
+  userId: string,
+  query: PageOf,
+): Promise<HistoryPage> {
+  const { items, total } = await list(
+    db,
+    and(eq(event.targetUserId, userId), like(event.action, "account.%")),
+    query,
+  );
+  return { total, items: items.map((item) => ({ ...item, who: null })) };
+}
+
+async function list(db: Db, scope: SQL | undefined, query: PageOf): Promise<HistoryPage> {
   const actor = aliasedTable(schema.user, "actor");
   const subject = aliasedTable(schema.user, "subject");
-  const scope = businessId === null ? isNull(event.businessId) : eq(event.businessId, businessId);
 
   const rows = await db
     .select({
@@ -167,6 +207,15 @@ function describe({ action, subject, target, oldValue, newValue }: Described): s
     "platform.user_reactivated": `lifted the suspension of ${subject}`,
     "platform.business_suspended": `suspended the business ${target}${reason}`,
     "platform.business_reactivated": `lifted the suspension of the business ${target}`,
+    "account.password_changed": "Password changed",
+    "account.password_reset": "Password changed with a link by mail",
+    "account.second_step_on": "Second step turned on",
+    "account.second_step_off":
+      newValue === "operator"
+        ? "Second step turned off by the operator of this Clerq"
+        : "Second step turned off",
+    "account.session_ended": `Session ended: ${target}`,
+    "account.other_sessions_ended": "All other sessions ended",
   };
   return action in sentences ? sentences[action as Action] : action;
 }

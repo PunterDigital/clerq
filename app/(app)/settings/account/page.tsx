@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 
+import { Pager } from "@/components/pager";
 import { SecondStepCard } from "@/components/second-step-card";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getRequestSession } from "@/server/request-scope";
 import { caller } from "@/server/trpc/server";
 
+import { HistoryCard } from "./history-card";
 import { PasswordCard } from "./password-card";
 import { SessionsCard } from "./sessions-card";
 
@@ -14,7 +16,13 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function AccountPage() {
+const PAGE_SIZE = 10;
+
+export default async function AccountPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
   // The forms below act on the browser's own session, which is the platform
   // admin's while they view the app as someone else.
   if ((await getRequestSession())?.impersonation) {
@@ -28,7 +36,12 @@ export default async function AccountPage() {
     );
   }
 
-  const { email, hasPassword, hasSecondStep, sessions } = await caller.account.overview();
+  const { page: pageParam } = await searchParams;
+  const page = Math.min(100_000, Math.max(1, Math.floor(Number(pageParam)) || 1));
+  const [{ email, hasPassword, hasSecondStep, sessions }, history] = await Promise.all([
+    caller.account.overview(),
+    caller.account.history({ page, pageSize: PAGE_SIZE }),
+  ]);
   return (
     <div className="flex flex-col gap-6">
       {hasPassword ? (
@@ -47,6 +60,8 @@ export default async function AccountPage() {
         </Card>
       )}
       <SessionsCard sessions={sessions} />
+      <HistoryCard items={history.items} />
+      <Pager page={page} pageSize={PAGE_SIZE} total={history.total} basePath="/settings/account" />
     </div>
   );
 }

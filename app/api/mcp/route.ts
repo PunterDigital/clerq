@@ -3,7 +3,7 @@ import { withMcpAuth } from "better-auth/plugins";
 
 import { getDb } from "@/db";
 import { accessForScopes } from "@/lib/oauth-scopes";
-import { bearerToken, looksLikeApiKey, verifyApiKey } from "@/server/api-keys";
+import { authenticateApiKey, bearerToken, looksLikeApiKey } from "@/server/api-keys";
 import { takeRateLimit } from "@/server/api/v1";
 import { getAuth } from "@/server/auth";
 import {
@@ -28,7 +28,7 @@ async function handle(req: Request): Promise<Response> {
   // from its environment. The key pins its own business and scope.
   const token = bearerToken(req.headers);
   if (token && looksLikeApiKey(token)) {
-    const key = await verifyApiKey(getDb(), token);
+    const key = await authenticateApiKey(getDb(), token, req.headers);
     if (!key) {
       return Response.json(
         { error: "invalid_key", message: "This API key is not valid or has been revoked." },

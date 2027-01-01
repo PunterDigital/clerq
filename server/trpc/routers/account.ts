@@ -4,6 +4,8 @@ import { z } from "zod";
 
 import { getDb, schema } from "@/db";
 import { describeUserAgent } from "@/lib/user-agent";
+import { listAccountEvents } from "@/modules/history/service";
+import { withPersonHistory } from "@/server/history";
 
 import { browserProcedure, createTRPCRouter } from "../init";
 
@@ -74,19 +76,39 @@ export const accountRouter = createTRPCRouter({
         throw new TRPCError({ code: "BAD_REQUEST", message: "Use Sign out for this session" });
       }
       // Gone already is fine: that is what was asked for.
-      await getDb()
-        .delete(session)
-        .where(and(eq(session.id, input.sessionId), eq(session.userId, ctx.session.user.id)));
+      await withPersonHistory(ctx, async (tx, record) => {
+        const [ended] = await tx
+          .delete(session)
+          .where(and(eq(session.id, input.sessionId), eq(session.userId, ctx.session.user.id)))
+          .returning({ userAgent: session.userAgent });
+        if (ended) {
+          await record("account.session_ended", { target: describeUserAgent(ended.userAgent) });
+        }
+      });
       return { sessionId: input.sessionId };
     }),
 
   endOtherSessions: ownAccount.mutation(async ({ ctx }) => {
-    const ended = await getDb()
-      .delete(session)
-      .where(
-        and(eq(session.userId, ctx.session.user.id), ne(session.id, ctx.session.session.id)),
-      )
-      .returning({ id: session.id });
-    return { ended: ended.length };
+    const ended = await withPersonHistory(ctx, async (tx, record) => {
+      const rows = await tx
+        .delete(session)
+        .where(
+          and(eq(session.userId, ctx.session.user.id), ne(session.id, ctx.session.session.id)),
+        )
+        .returning({ id: session.id });
+      if (rows.length > 0) await record("account.other_sessions_ended");
+      return rows.length;
+    });
+    return { ended };
   }),
+
+  // When the password, the second step or the sessions changed (#8761).
+  history: ownAccount
+    .input(
+      z.object({
+        page: z.number().int().min(1).max(100_000).default(1),
+        pageSize: z.number().int().min(1).max(100).default(10),
+      }),
+    )
+    .query(({ ctx, input }) => listAccountEvents(getDb(), ctx.session.user.id, input)),
 });

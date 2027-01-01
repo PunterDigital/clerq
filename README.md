@@ -160,6 +160,20 @@ really them, then turn it off for their account:
 docker compose exec app node turn-off-second-step.mjs you@example.com
 ```
 
+### Who tried to sign in
+
+Every sign-in, sign-up, password change, app approval, refused API key and refused
+cron token is one line of JSON in the server log, with the time, the IP address and
+whether it worked:
+
+```bash
+docker compose logs --no-log-prefix app | grep '"log":"auth"'
+```
+
+A refused sign-in names the account by the SHA-256 hash of its email address in
+small letters (`printf %s you@example.com | sha256sum`). The IP address is only
+right when Clerq knows your proxy, see `CLERQ_TRUSTED_PROXIES` in `.env.example`.
+
 ### View the app as a user (support)
 
 To diagnose a problem someone reports, open their page under System

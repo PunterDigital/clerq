@@ -11,7 +11,8 @@ export function HistoryList({ items }: { items: HistoryItem[] }) {
       {items.map((item) => (
         <li key={item.id} className="flex flex-col gap-0.5 py-3 first:pt-0 last:pb-0">
           <p className="text-sm break-words">
-            <span className="font-medium">{item.who}</span> {item.what}
+            {item.who ? <span className="font-medium">{item.who} </span> : null}
+            {item.what}
           </p>
           <p className="text-xs text-muted-foreground">
             <time dateTime={item.at.toISOString()}>{formatDateTime(item.at)}</time>
