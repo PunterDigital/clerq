@@ -130,8 +130,11 @@ test("platform admins see their own list, others don't", async ({ page }) => {
   await expect(report).not.toContainText("details");
   await page.getByLabel("Also send technical details").check();
   await expect(report).toContainText('"databaseVersion"');
+  // The page shows the new choice before it is saved, and a reload would be faster than the save.
+  const saved = page.waitForResponse((r) => r.url().includes("system.setTelemetryEnabled"));
   await page.getByLabel("Count this install").uncheck();
   await expect(page.getByText("Nothing is sent")).toBeVisible();
+  expect((await saved).ok()).toBe(true);
   await page.reload();
   await expect(page.getByLabel("Count this install")).not.toBeChecked();
   await expect(page.getByLabel("Also send technical details")).toBeDisabled();
